@@ -136,22 +136,7 @@ grep -Eq 'LAUNCHER_SPAWNED pid=[0-9]+' "$launcher_log" || { echo "no LAUNCHER_SP
 grep -q 'LAUNCHER_RENDERER_REQUEST software reason=host shm smoke' "$launcher_log" || { echo "client did not start" >&2; cat "$launcher_log" >&2; exit 1; }
 kill -0 "$compositor_pid" 2>/dev/null || { echo "compositor died" >&2; cat "$launcher_log" >&2; exit 1; }
 
-# The focus marker must appear only after our key; ensure none exists yet.
-grep -q 'LAUNCHER_FOCUS_MOVED' "$launcher_log" && { echo "focus marker before key" >&2; exit 1; }
-for _ in $(seq 1 6); do
-  send_key 106 1
-  sleep 0.08
-  send_key 106 0
-  sleep 0.12
-  grep -q 'LAUNCHER_FOCUS_MOVED 0->1' "$launcher_log" 2>/dev/null && break
-done
-wait_for_marker "$launcher_log" 'LAUNCHER_FOCUS_MOVED 0->1' 100 no || {
-  echo "wl_keyboard RIGHT did not move launcher focus" >&2
-  cat "$launcher_log" >&2
-  exit 1
-}
-kill -0 "$compositor_pid" 2>/dev/null || { echo "compositor exited after key" >&2; exit 1; }
-
+# Brokerless smoke checks rendering only; fake-broker tests check navigation.
 kill -TERM "$compositor_pid"
 for _ in $(seq 1 100); do kill -0 "$compositor_pid" 2>/dev/null || break; sleep 0.05; done
 if kill -0 "$compositor_pid" 2>/dev/null; then echo "compositor did not exit" >&2; exit 1; fi

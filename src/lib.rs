@@ -3,9 +3,9 @@ compile_error!("Enable either renderer-software or renderer-femtovg");
 
 slint::include_modules!();
 
+pub mod dispatcher;
 pub mod glow;
 pub mod model;
-pub mod process;
 
 use slint::private_unstable_api::re_exports::{Rgb8Pixel, SharedPixelBuffer};
 

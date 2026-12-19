@@ -47,7 +47,11 @@ fn advance(millis: u64) {
     slint::platform::update_timers_and_animations();
 }
 
-fn draw(window: &MinimalSoftwareWindow, width: usize, height: usize) -> Vec<PremultipliedRgbaColor> {
+fn draw(
+    window: &MinimalSoftwareWindow,
+    width: usize,
+    height: usize,
+) -> Vec<PremultipliedRgbaColor> {
     let mut buffer = vec![PremultipliedRgbaColor::default(); width * height];
     window.draw_if_needed(|renderer| {
         renderer.render(&mut buffer, width);
@@ -70,10 +74,7 @@ fn accent_pixels(buffer: &[PremultipliedRgbaColor], width: usize, height: usize)
         .flat_map(|y| (0..width).map(move |x| (x, y)))
         .filter(|&(x, y)| {
             let pixel = &buffer[y * width + x];
-            pixel.red > 150
-                && pixel.green > 100
-                && pixel.green < 200
-                && pixel.blue < 100
+            pixel.red > 150 && pixel.green > 100 && pixel.green < 200 && pixel.blue < 100
         })
         .count()
 }
@@ -123,7 +124,10 @@ fn hero_backdrop_and_launch_splash_render_only_in_launching_mode() {
     let idle_bg = bg_pixels(&idle);
     let idle_dots = accent_pixels(&idle, width, height);
     let idle_header = header_pixels(&idle, width);
-    assert!(idle_header > 250, "hero backdrop hid the header ({idle_header} pixels)");
+    assert!(
+        idle_header > 250,
+        "hero backdrop hid the header ({idle_header} pixels)"
+    );
     save_ppm(&idle, width, height, "/home/kiewn/scratch/t698-idle.ppm");
 
     ui.set_mode(1);
@@ -144,7 +148,12 @@ fn hero_backdrop_and_launch_splash_render_only_in_launching_mode() {
     ui.set_mode(0);
     advance(150);
     let returned = draw(&window, width, height);
-    save_ppm(&returned, width, height, "/home/kiewn/scratch/t698-returned.ppm");
+    save_ppm(
+        &returned,
+        width,
+        height,
+        "/home/kiewn/scratch/t698-returned.ppm",
+    );
     assert_eq!(
         accent_pixels(&returned, width, height),
         idle_dots,

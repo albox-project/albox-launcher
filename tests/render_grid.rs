@@ -78,10 +78,7 @@ fn draw(
 }
 
 fn is_color(pixel: &PremultipliedRgbaColor, rgb: (u8, u8, u8)) -> bool {
-    pixel.alpha == 255
-        && pixel.red == rgb.0
-        && pixel.green == rgb.1
-        && pixel.blue == rgb.2
+    pixel.alpha == 255 && pixel.red == rgb.0 && pixel.green == rgb.1 && pixel.blue == rgb.2
 }
 
 fn tile_width(
@@ -174,6 +171,5 @@ fn renders_rusttv_grid_at_720p_and_1080p() {
             (press_w / rest_w as f64 - 1.075).abs() < 0.03,
             "{width}x{height}: press {press_w} / rest {rest_w} is not 1.075x"
         );
-
     }
 }

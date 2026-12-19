@@ -67,8 +67,7 @@ impl Glow {
 
 fn hex_color(color: &str) -> [u8; 3] {
     let digits = color.trim_start_matches('#');
-    let rgb = u32::from_str_radix(digits.get(..6).unwrap_or("1c1f26"), 16)
-        .unwrap_or(0x1c1f26);
+    let rgb = u32::from_str_radix(digits.get(..6).unwrap_or("1c1f26"), 16).unwrap_or(0x1c1f26);
     [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]
 }
 
