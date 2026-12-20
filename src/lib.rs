@@ -7,25 +7,6 @@ pub mod dispatcher;
 pub mod glow;
 pub mod model;
 
-use slint::private_unstable_api::re_exports::{Rgb8Pixel, SharedPixelBuffer};
-
-pub fn hero_glow(tile: &model::Tile, view: &TileView) -> GlowView {
-    let derived = glow::glow_for_tile(tile, Some(&view.image));
-    let rgb = derived.paint(320, 130, [0x0E, 0x10, 0x14], false);
-    let mut buffer = SharedPixelBuffer::<Rgb8Pixel>::new(320, 130);
-    buffer
-        .make_mut_slice()
-        .iter_mut()
-        .zip(rgb.chunks_exact(3))
-        .for_each(|(pixel, source)| {
-            *pixel = Rgb8Pixel::new(source[0], source[1], source[2]);
-        });
-    GlowView {
-        backdrop: slint::Image::from_rgb8(buffer),
-        base: slint::Color::from_rgb_u8(derived.base[0], derived.base[1], derived.base[2]),
-    }
-}
-
 pub fn tile_view(tile: &model::Tile) -> TileView {
     let digits = tile.color.trim_start_matches('#');
     let color = u32::from_str_radix(digits.get(..6).unwrap_or("315c9b"), 16)

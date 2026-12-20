@@ -1,5 +1,3 @@
-// Adapted from RustTV (damienmiheev/rusttv, commit 1247e22), licensed MIT.
-// See THIRD_PARTY and LICENSE-MIT.
 import { Theme } from "theme.slint";
 
 export struct TileView {
@@ -10,66 +8,20 @@ export struct TileView {
     has-icon-image: bool,
 }
 
-export struct GlowView {
-    backdrop: image,
-    base: color,
-}
-
 component TileArtwork inherits Rectangle {
     in property <TileView> data;
     in property <length> u;
-
     background: root.data.color;
     border-radius: 12 * root.u;
     clip: true;
-
     if root.data.has-icon-image: Image {
-        width: parent.width;
-        height: parent.height;
-        source: root.data.image;
-        image-fit: cover;
+        width: parent.width; height: parent.height;
+        source: root.data.image; image-fit: cover;
     }
     if !root.data.has-icon-image: Text {
-        width: parent.width;
-        height: parent.height;
-        text: root.data.icon;
-        font-size: min(80 * root.u, parent.height * 0.7);
-        color: Theme.text;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-}
-
-component StatusCorner inherits Rectangle {
-    in property <length> u;
-    in property <length> window-width;
-    in property <string> clock;
-    in property <string> network;
-
-    x: root.window-width - 48 * root.u - 300 * root.u;
-    y: 48 * root.u;
-    width: 300 * root.u;
-    height: 70 * root.u;
-
-    Text {
-        x: 0;
-        y: 0;
-        width: parent.width;
-        height: 40 * root.u;
-        text: root.clock;
-        color: Theme.text;
-        font-size: 24 * root.u;
-        horizontal-alignment: right;
-    }
-    Text {
-        x: 0;
-        y: 50 * root.u;
-        width: parent.width;
-        height: 20 * root.u;
-        text: root.network;
-        color: Theme.text-dim;
-        font-size: 14 * root.u;
-        horizontal-alignment: right;
+        width: parent.width; height: parent.height;
+        text: root.data.icon; font-size: 64 * root.u;
+        color: Theme.text; horizontal-alignment: center; vertical-alignment: center;
     }
 }
 
@@ -78,183 +30,121 @@ component Tile inherits Rectangle {
     in property <length> u;
     in property <bool> focused;
     in property <bool> pressed;
-    in property <bool> launching;
-
-    callback hovered();
-    callback clicked();
-    callback scrolled(length);
-    callback context-menu();
-
-    property <float> zoom: launching && focused ? 1.6 : pressed && focused ? 1.075 : focused ? 1.15 : 1.0;
-
-    width: 250 * u;
-    height: 141 * u;
-    z: focused ? 1 : 0;
-
-    card := Rectangle {
-        width: parent.width * parent.zoom;
-        height: parent.height * parent.zoom;
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        border-radius: 12 * root.u;
-        background: root.data.color;
-        drop-shadow-color: root.focused ? #00000080 : #00000040;
-        drop-shadow-blur: root.focused ? min(40 * root.u, 40px) : min(8 * root.u, 8px);
-        drop-shadow-offset-y: root.focused ? 20 * root.u : 4 * root.u;
-        animate width, height { duration: 250ms; easing: ease-out; }
-
-        TileArtwork {
-            width: parent.width;
-            height: parent.height;
-            data: root.data;
-            u: root.u;
-        }
-
-        if root.focused: Rectangle {
-            width: parent.width;
-            height: parent.height;
-            border-radius: parent.border-radius;
-            border-width: 4 * root.u;
-            border-color: Theme.text;
-        }
+    callback hovered(); callback clicked(); callback scrolled(length); callback context-menu();
+    width: 300 * u; height: 210 * u;
+    TileArtwork { width: parent.width; height: 168 * root.u; data: root.data; u: root.u; }
+    if root.focused: Rectangle {
+        width: parent.width; height: 168 * root.u;
+        border-radius: 12 * root.u; border-width: 4 * root.u;
+        border-color: Theme.accent;
     }
-
+    Text {
+        y: 174 * root.u; width: parent.width; height: 30 * root.u;
+        text: root.data.label; color: Theme.text;
+        font-size: 21 * root.u; overflow: elide;
+    }
     TouchArea {
         pointer-event(event) => {
             if event.kind == PointerEventKind.move { root.hovered(); }
-            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
-                root.context-menu();
-            }
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right { root.context-menu(); }
         }
-        scroll-event(event) => {
-            root.scrolled(-event.delta-y);
-            accept
-        }
+        scroll-event(event) => { root.scrolled(-event.delta-y); accept }
         clicked => { root.clicked(); }
     }
 }
 
-component HeroLayer inherits Rectangle {
-    in property <TileView> data;
-    in property <GlowView> glow;
+component WidgetCard inherits Rectangle {
     in property <length> u;
-    in property <float> fade: 1;
-    in property <float> backdrop-fade: 1;
-    in property <length> grid-x;
-    in property <length> grid-span;
-    in property <length> dy;
-
-    Image {
-        y: 180 * root.u + root.dy;
-        width: parent.width;
-        height: 600 * root.u;
-        source: root.glow.backdrop;
-        image-fit: fill;
-        image-rendering: smooth;
-        opacity: root.backdrop-fade;
-        visible: root.backdrop-fade > 0;
-    }
-    Rectangle {
-        x: root.grid-x;
-        y: 360 * root.u + root.dy;
-        width: 448 * root.u;
-        height: 252 * root.u;
-        border-radius: 16 * root.u;
-        opacity: root.fade;
-        visible: root.fade > 0;
-        TileArtwork {
-            width: parent.width;
-            height: parent.height;
-            data: root.data;
-            u: root.u;
-        }
+    in property <string> title;
+    in property <string> detail;
+    background: #ffffff18;
+    border-radius: 22 * u;
+    border-width: 1 * u;
+    border-color: #ffffff30;
+    Text {
+        x: 28 * root.u; y: 24 * root.u;
+        text: root.title; color: Theme.text; font-size: 25 * root.u;
     }
     Text {
-        x: root.grid-x;
-        y: 640 * root.u + root.dy;
-        width: root.grid-span;
-        text: root.data.label;
-        font-size: 57 * root.u;
-        font-weight: 500;
-        color: Theme.text;
-        overflow: elide;
-        opacity: root.fade;
-        visible: root.fade > 0;
+        x: 28 * root.u; y: 80 * root.u;
+        text: root.detail; color: Theme.text-dim; font-size: 18 * root.u;
     }
 }
 
 export component MainWindow inherits Window {
     in property <[TileView]> tiles;
-    in property <int> focused-index: 0;
-    in property <string> clock-text: "--:--";
-    in property <string> network-text: "Network: Unknown";
+    in-out property <int> focused-index: 0;
+    in property <string> clock-text: "12:00";
     in property <string> toast: "";
-    in property <[string]> menu-items: [];
+    in-out property <[string]> menu-items: [];
     in-out property <int> menu-selected: 0;
     in-out property <bool> pressed: false;
-    in property <int> idle-phase: 0;
     in property <int> mode: 0;
-    in property <TileView> hero-a;
-    in property <TileView> hero-b;
-    in property <GlowView> hero-a-glow;
-    in property <GlowView> hero-b-glow;
-    in property <bool> hero-a-front: true;
-    in property <TileView> splash-data;
-    out property <length> status-x: root.width - 48 * root.u - 300 * root.u;
-    out property <length> status-y: 48 * root.u;
-    // Responsive geometry: `u` fits the 2000x1080 (6 columns) or 1076x1080
-    // (3 columns) design canvas inside the window; the grid is centred
-    // horizontally and the shelf is anchored to the bottom edge.
-    out property <int> columns: root.width < 1280px ? 3 : 6;
-    out property <length> u: min(root.width / (root.columns == 6 ? 2000 : 1076), root.height / 1080);
-    out property <length> grid-span: ((root.columns - 1) * 298 + 250) * root.u;
-    out property <length> grid-x: (root.width - root.grid-span) / 2;
-    out property <length> bottom-dy: root.height - 1080 * root.u;
-    out property <length> menu-x: mod(root.focused-index, root.columns) < root.columns - 2
-        ? root.grid-x + (mod(root.focused-index, root.columns) * 298 + 250) * root.u
-        : root.grid-x + (mod(root.focused-index, root.columns) * 298 - 250) * root.u;
-    out property <length> menu-y: root.shelf ? 800 * root.u + root.bottom-dy : 90 * root.u;
+    in-out property <bool> side-menu-open: false;
+    // The five-item page always contains the focused catalog entry.
+    out property <int> page-start: floor(max(0, root.focused-index) / 5) * 5;
+    out property <int> columns: 5;
+    out property <length> u: min(root.width / 1920, root.height / 1080);
+    out property <length> canvas-x: (root.width - 1920 * root.u) / 2;
+    out property <length> canvas-y: (root.height - 1080 * root.u) / 2;
+    out property <length> row-x: root.canvas-x + 100 * root.u;
+    out property <length> row-y: root.canvas-y + 438 * root.u;
+    out property <length> row-width: 1720 * root.u;
+    out property <length> row-height: 210 * root.u;
+    out property <length> card-x: root.canvas-x + 100 * root.u;
+    out property <length> card-y: root.canvas-y + 710 * root.u;
+    out property <length> card-width: 546 * root.u;
+    out property <length> card-height: 245 * root.u;
+    out property <length> status-x: root.canvas-x + 1440 * root.u;
+    out property <length> status-y: root.canvas-y + 50 * root.u;
+    out property <length> status-width: 380 * root.u;
+    out property <length> status-height: 66 * root.u;
+    out property <length> hamburger-x: root.canvas-x + 100 * root.u;
+    out property <length> hamburger-y: root.canvas-y + 50 * root.u;
+    out property <length> menu-x: root.canvas-x + 70 * root.u;
+    out property <length> menu-y: root.canvas-y + 140 * root.u;
+    out property <length> menu-width: 400 * root.u;
+    out property <length> menu-height: 520 * root.u;
 
-    callback move-focus(int);
-    callback activate();
-    callback go-back();
-    callback tile-hovered(int);
-    callback tile-clicked(int);
-    callback tile-scrolled(length);
-    callback tile-context-menu(int);
-    callback ok-pressed();
-    callback ok-released();
-    callback menu-clicked(int);
-    callback menu-hovered(int);
-
-    property <bool> shelf: root.focused-index < root.columns;
-    property <float> hero-a-fade: root.hero-a-front ? 1 : 0;
-    property <float> hero-b-fade: root.hero-a-front ? 0 : 1;
-    property <float> hero-b-backdrop: root.hero-a-front ? 0 : 1;
-    animate hero-a-fade { duration: 250ms; }
-    animate hero-b-fade { duration: 250ms; }
-    animate hero-b-backdrop { duration: 250ms; }
+    callback move-focus(int); callback activate(); callback go-back();
+    callback tile-hovered(int); callback tile-clicked(int); callback tile-scrolled(length);
+    callback tile-context-menu(int); callback ok-pressed(); callback ok-released();
+    callback menu-clicked(int); callback menu-hovered(int);
+    callback side-menu-clicked(int);
 
     title: "ALBOX";
-    preferred-width: 1280px;
-    preferred-height: 720px;
+    preferred-width: 1280px; preferred-height: 720px;
     background: Theme.bg;
     forward-focus: key-handler;
-
     key-handler := FocusScope {
+        property <bool> return-owned-by-menu: false;
+        property <bool> return-owned-by-tile: false;
         key-pressed(event) => {
-            if root.menu-items.length > 0 {
-                if event.text == Key.UpArrow {
-                    root.menu-selected = max(root.menu-selected - 1, 0);
-                    return accept;
-                }
-                if event.text == Key.DownArrow {
-                    root.menu-selected = min(root.menu-selected + 1, root.menu-items.length - 1);
-                    return accept;
-                }
+            if event.text == "m" || event.text == "M" {
+                if self.return-owned-by-tile { self.return-owned-by-tile = false; self.return-owned-by-menu = true; root.pressed = false; }
+                root.side-menu-open = !root.side-menu-open;
+                root.menu-items = [];
+                return accept;
+            }
+            if root.side-menu-open {
+                if event.text == Key.UpArrow { root.menu-selected = max(root.menu-selected - 1, 0); return accept; }
+                if event.text == Key.DownArrow { root.menu-selected = min(root.menu-selected + 1, 3); return accept; }
                 if event.text == Key.Return || event.text == " " {
-                    root.menu-clicked(root.menu-selected);
+                    self.return-owned-by-menu = true;
+                    self.return-owned-by-tile = false;
+                    root.side-menu-clicked(root.menu-selected);
                     return accept;
+                }
+                if event.text == Key.Escape || event.text == Key.Backspace { root.side-menu-open = false; return accept; }
+                return accept;
+            }
+            if root.menu-items.length > 0 {
+                if event.text == Key.UpArrow { root.menu-selected = max(root.menu-selected - 1, 0); return accept; }
+                if event.text == Key.DownArrow { root.menu-selected = min(root.menu-selected + 1, root.menu-items.length - 1); return accept; }
+                if event.text == Key.Return || event.text == " " {
+                    self.return-owned-by-menu = true;
+                    self.return-owned-by-tile = false;
+                    root.menu-clicked(root.menu-selected); return accept;
                 }
                 if event.text == Key.Escape || event.text == Key.Backspace { root.go-back(); return accept; }
                 return accept;
@@ -264,8 +154,11 @@ export component MainWindow inherits Window {
             if event.text == Key.UpArrow { root.move-focus(2); return accept; }
             if event.text == Key.DownArrow { root.move-focus(3); return accept; }
             if event.text == Key.Return || event.text == " " {
-                root.pressed = true;
-                root.ok-pressed();
+                if !self.return-owned-by-menu && !self.return-owned-by-tile {
+                    self.return-owned-by-tile = true;
+                    root.pressed = true;
+                    root.ok-pressed();
+                }
                 return accept;
             }
             if event.text == Key.Escape || event.text == Key.Backspace { root.go-back(); return accept; }
@@ -273,177 +166,111 @@ export component MainWindow inherits Window {
         }
         key-released(event) => {
             if event.text == Key.Return || event.text == " " {
-                if root.menu-items.length == 0 {
+                if self.return-owned-by-tile && !root.side-menu-open && root.menu-items.length == 0 {
                     root.ok-released();
                 }
+                self.return-owned-by-menu = false;
+                self.return-owned-by-tile = false;
                 root.pressed = false;
             }
             accept
         }
     }
-
-    HeroLayer {
-        data: root.hero-a;
-        glow: root.hero-a-glow;
-        u: root.u;
-        grid-x: root.grid-x;
-        grid-span: root.grid-span;
-        dy: root.bottom-dy / 2;
-        fade: root.shelf ? root.hero-a-fade : 0;
-        backdrop-fade: root.shelf && root.hero-b-backdrop < 1 ? 1 : 0;
+    Image {
+        x: root.canvas-x; y: root.canvas-y;
+        width: 1920 * root.u; height: 1080 * root.u;
+        source: @image-url("../assets/home-wallpaper.png"); image-fit: fill;
     }
-    HeroLayer {
-        data: root.hero-b;
-        glow: root.hero-b-glow;
-        u: root.u;
-        grid-x: root.grid-x;
-        grid-span: root.grid-span;
-        dy: root.bottom-dy / 2;
-        fade: root.shelf ? root.hero-b-fade : 0;
-        backdrop-fade: root.shelf ? root.hero-b-backdrop : 0;
-    }
-
-    Text {
-        x: 48 * root.u;
-        y: 48 * root.u;
-        width: min(400 * root.u, root.width - 396 * root.u);
-        overflow: elide;
-        height: 40 * root.u;
-        text: "ALBOX";
-        color: Theme.text;
-        font-size: 26 * root.u;
-        font-weight: 700;
-    }
-    StatusCorner {
-        u: root.u;
-        window-width: root.width;
-        clock: root.clock-text;
-        network: root.network-text;
-    }
-
-    if root.toast != "": Rectangle {
-        x: root.grid-x;
-        y: (1020 - 64) * root.u + root.bottom-dy;
-        width: min(700 * root.u, root.grid-span);
-        height: 64 * root.u;
-        border-radius: 12 * root.u;
-        background: Theme.surface;
-        Text {
-            x: 20 * root.u;
-            y: 0;
-            width: parent.width - 40 * root.u;
-            height: parent.height;
-            text: root.toast;
-            color: Theme.accent;
-            font-size: 19 * root.u;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-    }
-
     Rectangle {
-        y: root.shelf ? 800 * root.u + root.bottom-dy : (90 - floor(root.focused-index / root.columns) * 251) * root.u;
-        height: 0;
-        animate y { duration: 250ms; easing: ease-out; }
-
-        for tile[i] in root.tiles: Tile {
-            x: root.grid-x + mod(i, root.columns) * 298 * root.u;
-            y: floor(i / root.columns) * 251 * root.u;
-            data: tile;
-            u: root.u;
-            focused: i == root.focused-index;
-            pressed: root.pressed;
-            launching: root.mode == 1;
-            hovered => { root.tile-hovered(i); }
-            clicked => { root.tile-clicked(i); }
-            scrolled(delta) => { root.tile-scrolled(delta); }
-            context-menu => { root.tile-context-menu(i); }
+        x: root.hamburger-x; y: root.hamburger-y;
+        width: 66 * root.u; height: 66 * root.u;
+        border-radius: 33 * root.u; background: #ffffff30;
+        Text {
+            width: parent.width; height: parent.height;
+            text: "☰"; color: Theme.text; font-size: 30 * root.u;
+            horizontal-alignment: center; vertical-alignment: center;
+        }
+        TouchArea { clicked => { root.side-menu-open = !root.side-menu-open; root.menu-items = []; root.menu-selected = 0; } }
+    }
+    Text {
+        x: root.canvas-x + 190 * root.u; y: root.canvas-y + 56 * root.u;
+        text: "ALBOX"; color: Theme.text; font-size: 32 * root.u; font-weight: 700;
+    }
+    Rectangle {
+        x: root.status-x; y: root.status-y;
+        width: root.status-width; height: root.status-height;
+        border-radius: 33 * root.u; background: #ffffff25;
+        Text {
+            width: parent.width; height: parent.height;
+            text: "ᛒᚼ  📶     " + root.clock-text;
+            color: Theme.text; font-size: 24 * root.u;
+            horizontal-alignment: center; vertical-alignment: center;
         }
     }
-
-    if root.menu-items.length > 0: menu := Rectangle {
-        x: root.menu-x;
-        y: root.menu-y;
-        width: 250 * root.u;
-        height: root.menu-items.length * 56 * root.u;
-        background: Theme.surface;
-        border-radius: 12 * root.u;
-        z: 10;
-
+    Text {
+        x: root.row-x; y: root.canvas-y + 366 * root.u;
+        text: "Apps"; color: Theme.text; font-size: 36 * root.u;
+    }
+    if root.tiles.length == 0: Text {
+        x: root.row-x; y: root.row-y; width: root.row-width;
+        text: "No apps available"; color: Theme.text-dim; font-size: 28 * root.u;
+    }
+    for tile[i] in root.tiles: Tile {
+        visible: i >= root.page-start && i < root.page-start + 5;
+        x: root.row-x + (i - root.page-start) * 355 * root.u;
+        y: root.row-y;
+        data: tile; u: root.u;
+        focused: i == root.focused-index;
+        pressed: root.pressed;
+        hovered => { root.tile-hovered(i); }
+        clicked => { root.tile-clicked(i); }
+        scrolled(delta) => { root.tile-scrolled(delta); }
+        context-menu => { root.tile-context-menu(i); }
+    }
+    for k in 3: WidgetCard {
+        x: root.card-x + k * 587 * root.u;
+        y: root.card-y; width: root.card-width; height: root.card-height;
+        u: root.u;
+        title: k == 0 ? "Weather" : k == 1 ? "Now playing" : "Your day";
+        detail: k == 0 ? "Weather preview" : k == 1 ? "Media preview" : "Calendar preview";
+    }
+    if root.toast != "": Rectangle {
+        x: root.row-x; y: root.canvas-y + 980 * root.u;
+        width: 700 * root.u; height: 60 * root.u;
+        background: Theme.surface; border-radius: 12 * root.u;
+        Text { x: 20 * root.u; height: parent.height; text: root.toast; color: Theme.accent; vertical-alignment: center; }
+    }
+    if root.menu-items.length > 0 && !root.side-menu-open: Rectangle {
+        x: root.row-x + mod(root.focused-index, 5) * 355 * root.u;
+        y: root.row-y - 230 * root.u;
+        width: 250 * root.u; height: 224 * root.u;
+        background: Theme.surface; border-radius: 12 * root.u;
         for item[index] in root.menu-items: Rectangle {
-            y: index * 56 * root.u;
-            width: parent.width;
-            height: 56 * root.u;
+            y: index * 56 * root.u; width: parent.width; height: 56 * root.u;
             background: index == root.menu-selected ? Theme.accent : Theme.surface;
-            border-radius: 10 * root.u;
-            Text {
-                x: 16 * root.u;
-                width: parent.width - 32 * root.u;
-                height: parent.height;
-                text: item;
-                color: index == root.menu-selected ? Theme.bg : Theme.text;
-                font-size: 18 * root.u;
-                vertical-alignment: center;
-            }
+            Text { x: 16 * root.u; height: parent.height; text: item; color: Theme.text; vertical-alignment: center; }
             TouchArea {
-                pointer-event(event) => {
-                    if event.kind == PointerEventKind.move { root.menu-hovered(index); }
-                }
+                pointer-event(event) => { if event.kind == PointerEventKind.move { root.menu-hovered(index); } }
                 clicked => { root.menu-clicked(index); }
             }
         }
     }
-
-    Text {
-        x: 48 * root.u;
-        y: root.height - 48 * root.u - self.height;
-        width: root.width - 96 * root.u;
-        overflow: elide;
-        text: "Use the arrow keys or D-pad · OK to select · Back to dismiss";
-        color: Theme.text-dim;
-        font-size: 16 * root.u;
-    }
-
-    splash := Rectangle {
-        property <bool> shown: root.mode == 1;
-        background: Theme.bg;
-        opacity: self.shown ? 1 : 0;
-        visible: self.opacity > 0;
-        animate opacity { duration: self.shown ? 250ms : 150ms; delay: self.shown ? 200ms : 0ms; easing: ease-out; }
-
-        Rectangle {
-            x: (parent.width - self.width) / 2;
-            y: 300 * root.u + root.bottom-dy / 2;
-            width: 500 * root.u;
-            height: 282 * root.u;
-            border-radius: 20 * root.u;
-            TileArtwork {
-                width: parent.width;
-                height: parent.height;
-                data: root.splash-data;
-                u: root.u * 2;
+    if root.side-menu-open: Rectangle {
+        x: root.menu-x; y: root.menu-y;
+        width: root.menu-width; height: root.menu-height;
+        background: #202c3df5; border-radius: 24 * root.u;
+        border-width: 1 * root.u; border-color: #ffffff40;
+        for k in 4: Rectangle {
+            x: 24 * root.u; y: (40 + k * 110) * root.u;
+            width: parent.width - 48 * root.u; height: 82 * root.u;
+            border-radius: 14 * root.u;
+            background: k == root.menu-selected ? #ffffff35 : #00000000;
+            Text {
+                x: 24 * root.u; height: parent.height;
+                text: k == 0 ? "Home" : k == 1 ? "Apps" : k == 2 ? "Widgets" : "Settings";
+                color: Theme.text; font-size: 26 * root.u; vertical-alignment: center;
             }
-        }
-        Text {
-            x: 0;
-            y: 630 * root.u + root.bottom-dy / 2;
-            width: parent.width;
-            text: root.splash-data.label;
-            font-size: 41 * root.u;
-            font-weight: 500;
-            color: Theme.text;
-            horizontal-alignment: center;
-            overflow: elide;
-        }
-        for k in 3: Rectangle {
-            property <float> phase: splash.visible ? mod(animation-tick() / 1200ms + k * 0.2, 1) : 0;
-            x: (parent.width - 3 * 18 * root.u - 2 * 22 * root.u) / 2 + k * 40 * root.u;
-            y: 740 * root.u + root.bottom-dy / 2;
-            width: 18 * root.u;
-            height: self.width;
-            border-radius: self.width / 2;
-            background: Theme.accent;
-            opacity: 0.25 + 0.75 * max(0, sin(self.phase * 360deg));
+            TouchArea { clicked => { root.side-menu-clicked(k); } }
         }
     }
 }

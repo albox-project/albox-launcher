@@ -1,6 +1,6 @@
 use albox_launcher::dispatcher::{self, Command, Operation, Update};
-use albox_launcher::model::{move_focus, Direction, Tile};
-use albox_launcher::{hero_glow, tile_view, GlowView, MainWindow, TileView};
+use albox_launcher::model::{Direction, Tile};
+use albox_launcher::{tile_view, MainWindow, TileView};
 use slint::{ComponentHandle, Model, SharedString};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -17,39 +17,23 @@ const MODE_LAUNCHING: i32 = 1;
 pub const HOLD_MS: u64 = 500;
 pub const TOAST_MS: u64 = 4000;
 
+// Five visible tiles per page. Arrow keys cross page boundaries without
+// changing the selected dispatcher ID; Up/Down keep the column where possible.
+fn page_focus(index: usize, count: usize, direction: Direction) -> usize {
+    if count == 0 {
+        return 0;
+    }
+    let index = index.min(count - 1);
+    match direction {
+        Direction::Left => index.saturating_sub(1),
+        Direction::Right => (index + 1).min(count - 1),
+        Direction::Up => index.saturating_sub(5),
+        Direction::Down => (index + 5).min(count - 1),
+    }
+}
+
 pub fn view_at(views: &slint::VecModel<TileView>, index: usize) -> Option<TileView> {
     views.row_data(index)
-}
-pub fn set_hero(
-    window: &MainWindow,
-    tiles: &[Tile],
-    views: &slint::VecModel<TileView>,
-    index: usize,
-    force: bool,
-) {
-    let (Some(tile), Some(view)) = (tiles.get(index), view_at(views, index)) else {
-        window.set_hero_a(TileView::default());
-        window.set_hero_b(TileView::default());
-        window.set_splash_data(TileView::default());
-        return;
-    };
-    if !force
-        && window.get_focused_index() == index as i32
-        && window.get_hero_a().label == view.label
-    {
-        return;
-    }
-    let glow: GlowView = hero_glow(tile, &view);
-    if window.get_hero_a_front() {
-        window.set_hero_b(view.clone());
-        window.set_hero_b_glow(glow);
-        window.set_hero_a_front(false);
-    } else {
-        window.set_hero_a(view.clone());
-        window.set_hero_a_glow(glow);
-        window.set_hero_a_front(true);
-    }
-    window.set_splash_data(view);
 }
 pub fn show_toast(window: &MainWindow, timer: &Rc<slint::Timer>, message: &str) {
     window.set_toast(message.into());
@@ -107,7 +91,7 @@ impl LauncherHandles {
                 window.set_focused_index(next as i32);
                 window.set_mode(MODE_BROWSE);
                 window.set_menu_items(menu_model(&[]));
-                set_hero(window, &self.tiles.borrow(), &self.views, next, true);
+                window.set_side_menu_open(false);
             }
             Update::Running(running) => *self.running.borrow_mut() = running,
             Update::Unavailable => {
@@ -167,7 +151,6 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
         available: Rc::new(Cell::new(false)),
     });
     window.set_tiles(handles.views.clone().into());
-    window.set_network_text("Network: Unknown".into());
     let weak = window.as_weak();
     handles.toast_timer.start(
         slint::TimerMode::SingleShot,
@@ -193,16 +176,9 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                 2 => Direction::Up,
                 _ => Direction::Down,
             };
-            let next = move_focus(
-                h.state.get(),
-                h.tiles.borrow().len(),
-                w.get_columns().max(1) as usize,
-                direction,
-            );
+            let next = page_focus(h.state.get(), h.tiles.borrow().len(), direction);
             h.state.set(next);
             w.set_focused_index(next as i32);
-            w.set_idle_phase(0);
-            set_hero(&w, &h.tiles.borrow(), &h.views, next, false);
             if smoke_mode() {
                 if let Some(tile) = h.tiles.borrow().get(next) {
                     println!("LAUNCHER_TILE_SELECTED id={}", tile.id);
@@ -218,6 +194,9 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
             let Some(w) = weak.upgrade() else {
                 return;
             };
+            if w.get_side_menu_open() || w.get_menu_items().row_count() > 0 {
+                return;
+            }
             if !h.available.get() {
                 show_toast(&w, &h.toast_timer, "Dispatcher unavailable");
                 return;
@@ -263,18 +242,28 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
         let weak = window.as_weak();
         window.on_tile_hovered(move |index| {
             if let Some(w) = weak.upgrade() {
+                if w.get_side_menu_open() {
+                    return;
+                }
                 let index = index.max(0) as usize;
                 h.state.set(index);
                 w.set_focused_index(index as i32);
-                set_hero(&w, &h.tiles.borrow(), &h.views, index, false);
             }
         });
     }
     {
         let h = handles.clone();
         let a = activate.clone();
+        let h_window = window.as_weak();
         window.on_tile_clicked(move |index| {
             let index = index.max(0) as usize;
+            if let Some(w) = h_window.upgrade() {
+                if w.get_side_menu_open() || w.get_menu_items().row_count() > 0 {
+                    return;
+                }
+            } else {
+                return;
+            }
             h.state.set(index);
             a(index);
         });
@@ -289,15 +278,9 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                 } else {
                     Direction::Up
                 };
-                let next = move_focus(
-                    h.state.get(),
-                    h.tiles.borrow().len(),
-                    w.get_columns().max(1) as usize,
-                    direction,
-                );
+                let next = page_focus(h.state.get(), h.tiles.borrow().len(), direction);
                 h.state.set(next);
                 w.set_focused_index(next as i32);
-                set_hero(&w, &h.tiles.borrow(), &h.views, next, false);
             }
         });
     }
@@ -306,8 +289,12 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
         let weak = window.as_weak();
         window.on_tile_context_menu(move |index| {
             if let Some(w) = weak.upgrade() {
+                if w.get_side_menu_open() {
+                    return;
+                }
                 h.state.set(index.max(0) as usize);
                 w.set_focused_index(h.state.get() as i32);
+                w.set_side_menu_open(false);
                 w.set_menu_items(menu_model(&["Start", "Activate", "Stop", "Status"]));
                 w.set_menu_selected(0);
             }
@@ -361,6 +348,7 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
             if let Some(w) = weak.upgrade() {
                 w.set_mode(MODE_BROWSE);
                 w.set_menu_items(menu_model(&[]));
+                w.set_side_menu_open(false);
             }
         });
     }
@@ -384,6 +372,14 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                 }
             },
         );
+    }
+    {
+        let weak = window.as_weak();
+        window.on_side_menu_clicked(move |_| {
+            if let Some(w) = weak.upgrade() {
+                w.set_side_menu_open(false);
+            }
+        });
     }
     handles
 }
@@ -451,32 +447,5 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     let handles = wire_window(&window, commands);
     UI_HANDLES.with(|slot| *slot.borrow_mut() = Some(handles));
-    let clock = window.as_weak();
-    let clock_timer = slint::Timer::default();
-    clock_timer.start(
-        slint::TimerMode::Repeated,
-        Duration::from_secs(1),
-        move || {
-            if let Some(w) = clock.upgrade() {
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs()
-                    / 60;
-                w.set_clock_text(format!("{:02}:{:02}", now / 60 % 24, now % 60).into());
-            }
-        },
-    );
-    let idle = window.as_weak();
-    let idle_timer = slint::Timer::default();
-    idle_timer.start(
-        slint::TimerMode::Repeated,
-        Duration::from_secs(2),
-        move || {
-            if let Some(w) = idle.upgrade() {
-                w.set_idle_phase(1);
-            }
-        },
-    );
     window.run()
 }
