@@ -98,10 +98,10 @@ export component MainWindow inherits Window {
     out property <length> hamburger-y: root.canvas-y + 43 * root.u;
     out property <length> hamburger-width: 60 * root.u;
     out property <length> hamburger-height: 60 * root.u;
-    out property <length> menu-x: root.canvas-x + 70 * root.u;
-    out property <length> menu-y: root.canvas-y + 140 * root.u;
-    out property <length> menu-width: 400 * root.u;
-    out property <length> menu-height: 520 * root.u;
+    out property <length> menu-x: root.canvas-x;
+    out property <length> menu-y: root.canvas-y;
+    out property <length> menu-width: 520 * root.u;
+    out property <length> menu-height: 1080 * root.u;
 
     callback move-focus(int); callback activate(); callback go-back();
     callback tile-hovered(int); callback tile-clicked(int); callback tile-scrolled(length);
@@ -271,22 +271,79 @@ export component MainWindow inherits Window {
             }
         }
     }
+    if root.side-menu-open: TouchArea {
+        x: root.canvas-x + 520 * root.u; y: root.canvas-y;
+        width: 1400 * root.u; height: 1080 * root.u;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down || event.kind == PointerEventKind.move { }
+        }
+        scroll-event(event) => { accept }
+    }
     if root.side-menu-open: Rectangle {
         x: root.menu-x; y: root.menu-y;
         width: root.menu-width; height: root.menu-height;
-        background: #202c3df5; border-radius: 24 * root.u;
-        border-width: 1 * root.u; border-color: #ffffff40;
+        background: #161e2b;
+        TouchArea {
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down || event.kind == PointerEventKind.move { }
+            }
+            scroll-event(event) => { accept }
+        }
+        Text {
+            x: 45 * root.u; y: 45 * root.u;
+            text: "BROWSE"; color: #91a8b8; font-size: 14 * root.u;
+        }
+        Text {
+            x: 47 * root.u; y: 66 * root.u;
+            text: "Menu"; color: #f6fafc; font-size: 36 * root.u;
+        }
+        Text {
+            x: 45 * root.u; y: 112 * root.u;
+            text: "Choose a section"; color: #afbbc7; font-size: 16 * root.u;
+        }
+        Rectangle {
+            x: 430 * root.u; y: 64 * root.u;
+            width: 46 * root.u; height: 46 * root.u;
+            border-radius: 9 * root.u; background: #26364a;
+            Path {
+                x: 16 * root.u; y: 16 * root.u;
+                width: 14 * root.u; height: 14 * root.u;
+                viewbox-width: 14; viewbox-height: 14;
+                stroke: #ffffff; stroke-width: 2 * root.u;
+                commands: "M 0 0 L 14 14 M 14 0 L 0 14";
+            }
+            TouchArea { clicked => { root.side-menu-open = false; } }
+        }
+        Rectangle {
+            x: 44 * root.u; y: 144 * root.u;
+            width: 432 * root.u; height: 1 * root.u;
+            background: #37485a;
+        }
         for k in 4: Rectangle {
-            x: 24 * root.u; y: (40 + k * 110) * root.u;
-            width: parent.width - 48 * root.u; height: 82 * root.u;
-            border-radius: 14 * root.u;
-            background: k == root.menu-selected ? #ffffff35 : #00000000;
+            x: 44 * root.u; y: (163 + k * 77) * root.u;
+            width: 432 * root.u; height: 68 * root.u;
+            border-radius: 7 * root.u;
+            background: k == root.menu-selected ? #224559 : #00000000;
+            border-width: k == root.menu-selected ? 1 * root.u : 0;
+            border-color: k == root.menu-selected ? #75c3e2 : #00000000;
+            if k == root.menu-selected: Rectangle {
+                x: 13 * root.u; y: 21 * root.u;
+                width: 4 * root.u; height: 26 * root.u;
+                border-radius: 2 * root.u;
+                background: #8ddbf3;
+            }
             Text {
-                x: 24 * root.u; height: parent.height;
+                x: 31 * root.u; height: parent.height;
                 text: k == 0 ? "Home" : k == 1 ? "Apps" : k == 2 ? "Widgets" : "Settings";
-                color: Theme.text; font-size: 26 * root.u; vertical-alignment: center;
+                color: k == root.menu-selected ? #f7fbfd : #d1dbe3;
+                font-size: 26 * root.u; vertical-alignment: center;
             }
             TouchArea { clicked => { root.side-menu-clicked(k); } }
+        }
+        Text {
+            x: 45 * root.u; y: 1020 * root.u;
+            text: "Press M or choose \u{00d7} to close";
+            color: #9eacb8; font-size: 15 * root.u;
         }
     }
 }

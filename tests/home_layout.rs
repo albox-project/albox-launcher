@@ -508,6 +508,92 @@ fn assert_figma_parity_fixture(
     }
 }
 
+fn near8(actual: (u8, u8, u8), expected: (u8, u8, u8)) -> bool {
+    actual.0.abs_diff(expected.0) <= 8
+        && actual.1.abs_diff(expected.1) <= 8
+        && actual.2.abs_diff(expected.2) <= 8
+}
+fn scroll(w: &MinimalSoftwareWindow, x: f32, y: f32, delta_y: f32) {
+    let position = LogicalPosition::new(x, y);
+    w.dispatch_event(WindowEvent::PointerScrolled {
+        position,
+        delta_x: 0.0,
+        delta_y,
+    });
+}
+fn assert_side_menu_drawer(window: &MinimalSoftwareWindow, ui: &MainWindow) {
+    // Anchor check at non-16:9 1720x1440.
+    window.set_size(slint::PhysicalSize::new(1720, 1440));
+    let u = (1720.0_f32 / 1920.0).min(1440.0_f32 / 1080.0);
+    let (cx, cy) = ((1720.0 - 1920.0 * u) / 2.0, (1440.0 - 1080.0 * u) / 2.0);
+    assert!((ui.get_menu_x() - cx).abs() <= 1.0 * u);
+    assert!((ui.get_menu_y() - cy).abs() <= 1.0 * u);
+    assert!((ui.get_menu_width() - 520.0 * u).abs() <= 1.0 * u);
+    assert!((ui.get_menu_height() - 1080.0 * u).abs() <= 1.0 * u);
+
+    // Visual checks at 1920x1080.
+    window.set_size(slint::PhysicalSize::new(1920, 1080));
+    ui.set_side_menu_open(true);
+    ui.set_menu_selected(0);
+    let mut pixels =
+        vec![slint::platform::software_renderer::PremultipliedRgbaColor::default(); 1920 * 1080];
+    window.draw_if_needed(|renderer| {
+        renderer.render(&mut pixels, 1920);
+    });
+    for (name, px, py, expected) in [
+        ("drawer fill", 260.0, 600.0, (22, 30, 43)),
+        ("active row fill", 260.0, 197.0, (34, 69, 89)),
+        ("active accent bar", 59.0, 197.0, (141, 219, 243)),
+        ("close button fill", 435.0, 72.0, (38, 54, 74)),
+    ] {
+        let actual = sample(&pixels, 1920, px, py);
+        assert!(
+            near8(actual, expected),
+            "side menu {name} mismatch at ({px},{py}): {actual:?} vs {expected:?} (±8)"
+        );
+    }
+    let border = sample(&pixels, 1920, 260.0, 163.0);
+    assert!(
+        near8(border, (117, 195, 226)),
+        "side menu active border mismatch: {border:?} vs (117, 195, 226) (±8)"
+    );
+    let divider = sample(&pixels, 1920, 260.0, 144.0);
+    assert!(
+        near8(divider, (55, 72, 90)),
+        "side menu divider mismatch: {divider:?} vs (55, 72, 90) (±8)"
+    );
+    for (name, x0, y0, x1, y1, min_px) in [
+        ("header", 40.0, 40.0, 250.0, 135.0, 200),
+        ("items", 70.0, 175.0, 260.0, 445.0, 250),
+        ("footer", 40.0, 1015.0, 300.0, 1045.0, 50),
+    ] {
+        let cnt = count_lum(&pixels, 1920, x0, y0, x1, y1, |l| l > 120);
+        assert!(
+            cnt >= min_px,
+            "side menu {name} light pixels {cnt} < {min_px}"
+        );
+    }
+
+    // Active accent bar follows DownArrow.
+    key(window, Key::DownArrow);
+    assert_eq!(ui.get_menu_selected(), 1);
+    window.draw_if_needed(|renderer| {
+        renderer.render(&mut pixels, 1920);
+    });
+    let moved_bar = sample(&pixels, 1920, 59.0, 274.0);
+    assert!(
+        near8(moved_bar, (141, 219, 243)),
+        "accent bar did not move to row 1: {moved_bar:?}"
+    );
+    let old_bar = sample(&pixels, 1920, 59.0, 197.0);
+    assert!(
+        near8(old_bar, (22, 30, 43)),
+        "accent bar remained on row 0: {old_bar:?}"
+    );
+    key(window, Key::UpArrow);
+    assert_eq!(ui.get_menu_selected(), 0);
+    ui.set_side_menu_open(false);
+}
 fn assert_production_catalog_flow(
     window: &MinimalSoftwareWindow,
     ui: &MainWindow,
@@ -599,11 +685,60 @@ fn assert_production_catalog_flow(
         rx.try_recv().is_err(),
         "tile click leaked through side menu"
     );
-    click(
-        window,
-        ui.get_hamburger_x() + 30.0,
-        ui.get_hamburger_y() + 30.0,
+    // Close button (×) at canvas (430..476, 64..110) closes side menu.
+    click(window, 453.0, 87.0);
+    assert!(!ui.get_side_menu_open());
+
+    // Scroll leak guard: with >=6 tiles, scrolling right-side tile changes focus when closed
+    // and leaves focused_index/page_start unchanged when open.
+    handles.apply(
+        ui,
+        Update::Snapshot {
+            tiles: catalog_tiles(&serde_json::json!([
+                {"id":"com.albox.app.1","name":"One"},
+                {"id":"com.albox.app.2","name":"Two"},
+                {"id":"com.albox.app.3","name":"Three"},
+                {"id":"com.albox.app.4","name":"Four"},
+                {"id":"com.albox.app.5","name":"Five"},
+                {"id":"com.albox.app.6","name":"Six"}
+            ]))
+            .unwrap(),
+            running: HashSet::new(),
+        },
     );
+    let tile_x = ui.get_row_x() + ui.get_row_width() - 40.0;
+    let tile_y = ui.get_row_y() + 50.0;
+    // Start on populated tile 4 (page_start == 0) so a downward wheel must advance to index 5 / page 5.
+    ui.set_focused_index(4);
+    assert_eq!(ui.get_page_start(), 0);
+    scroll(window, tile_x, tile_y, -120.0);
+    assert_eq!(
+        ui.get_focused_index(),
+        5,
+        "scroll over exposed tile should advance focus from 4 to 5 when drawer is closed"
+    );
+    assert_eq!(
+        ui.get_page_start(),
+        5,
+        "scroll over exposed tile should advance page_start from 0 to 5 when drawer is closed"
+    );
+    // Reset to identical first-page state and open the side menu before repeating the wheel.
+    ui.set_focused_index(4);
+    assert_eq!(ui.get_page_start(), 0);
+    window.dispatch_event(WindowEvent::KeyPressed { text: "m".into() });
+    assert!(ui.get_side_menu_open());
+    scroll(window, tile_x, tile_y, -120.0);
+    assert_eq!(
+        ui.get_focused_index(),
+        4,
+        "scroll leaked through side menu right-side guard"
+    );
+    assert_eq!(
+        ui.get_page_start(),
+        0,
+        "page_start changed while side menu was open"
+    );
+    click(window, 453.0, 87.0);
     assert!(!ui.get_side_menu_open());
 
     // Side-menu keyboard nav.
@@ -657,7 +792,78 @@ fn figma_home_catalog_menu_and_geometry() {
 
     assert_clock_refresh_wiring(&ui, &before_wire);
     assert_figma_parity_fixture(&window, &ui, &handles);
+    assert_side_menu_drawer(&window, &ui);
     assert_production_catalog_flow(&window, &ui, &handles, &rx);
+
+    // Test-only callback probe proving the TouchArea shields block delivery before src/main.rs guards.
+    let click_hits = Rc::new(std::cell::Cell::new(0usize));
+    let scroll_hits = Rc::new(std::cell::Cell::new(0usize));
+    {
+        let c = click_hits.clone();
+        ui.on_tile_clicked(move |_| c.set(c.get() + 1));
+    }
+    {
+        let s = scroll_hits.clone();
+        ui.on_tile_scrolled(move |_| s.set(s.get() + 1));
+    }
+    window.set_size(slint::PhysicalSize::new(1920, 1080));
+    ui.set_side_menu_open(false);
+    ui.set_focused_index(0);
+    let tile_x = ui.get_row_x() + ui.get_tile_pitch() + 200.0;
+    let drawer_tile_x = ui.get_row_x() + 40.0;
+    let tile_y = ui.get_row_y() + 50.0;
+    click(window.as_ref(), tile_x, tile_y);
+    assert_eq!(
+        click_hits.get(),
+        1,
+        "closed positive control click missed right-side tile"
+    );
+    scroll(window.as_ref(), tile_x, tile_y, -120.0);
+    assert_eq!(
+        scroll_hits.get(),
+        1,
+        "closed positive control scroll missed right-side tile"
+    );
+    click(window.as_ref(), drawer_tile_x, tile_y);
+    assert_eq!(
+        click_hits.get(),
+        2,
+        "closed positive control click missed drawer-covered tile"
+    );
+    scroll(window.as_ref(), drawer_tile_x, tile_y, -120.0);
+    assert_eq!(
+        scroll_hits.get(),
+        2,
+        "closed positive control scroll missed drawer-covered tile"
+    );
+
+    ui.set_side_menu_open(true);
+    click(window.as_ref(), tile_x, tile_y);
+    assert_eq!(
+        click_hits.get(),
+        2,
+        "right-side click leaked to tile callback"
+    );
+    scroll(window.as_ref(), tile_x, tile_y, -120.0);
+    assert_eq!(
+        scroll_hits.get(),
+        2,
+        "right-side scroll leaked to tile callback"
+    );
+    click(window.as_ref(), drawer_tile_x, tile_y);
+    assert_eq!(
+        click_hits.get(),
+        2,
+        "drawer-side click leaked to tile callback"
+    );
+    scroll(window.as_ref(), drawer_tile_x, tile_y, -120.0);
+    assert_eq!(
+        scroll_hits.get(),
+        2,
+        "drawer-side scroll leaked to tile callback"
+    );
+    click(window.as_ref(), 453.0, 87.0);
+    assert!(!ui.get_side_menu_open());
 
     println!("FIGMA_HOME_LAYOUT PASS 1920x1080 3840x2160");
 }
