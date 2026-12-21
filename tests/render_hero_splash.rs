@@ -27,8 +27,23 @@ fn wallpaper_is_static_across_launch_mode() {
         pixels
     };
     let idle = draw();
-    let wallpaper = idle[200 * 1280 + 700];
-    assert!(wallpaper.blue > wallpaper.red, "wallpaper did not load");
+    let near = |actual: PremultipliedRgbaColor, expected: (u8, u8, u8)| {
+        actual.red.abs_diff(expected.0) <= 12
+            && actual.green.abs_diff(expected.1) <= 12
+            && actual.blue.abs_diff(expected.2) <= 12
+    };
+    let sky = idle[80 * 1280 + 640]; // (960,120) scaled to 1280x720
+    let pebbles = idle[703 * 1280 + 640]; // (960,1055) scaled to 1280x720
+    assert!(
+        near(sky, (128, 134, 156)),
+        "sky sample mismatch: {:?}",
+        (sky.red, sky.green, sky.blue)
+    );
+    assert!(
+        near(pebbles, (63, 67, 70)),
+        "pebbles sample mismatch: {:?}",
+        (pebbles.red, pebbles.green, pebbles.blue)
+    );
     ui.set_mode(1);
     let launching = draw();
     assert!(

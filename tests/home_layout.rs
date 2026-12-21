@@ -135,8 +135,21 @@ fn figma_home_catalog_menu_and_geometry() {
         window.draw_if_needed(|renderer| {
             renderer.render(&mut pixels, w as usize);
         });
-        let wallpaper = sample(&pixels, w as usize, cx + 900.0 * u, cy + 250.0 * u);
-        assert!(wallpaper.2 > wallpaper.0, "{w}x{h}: wallpaper absent");
+        let near = |actual: (u8, u8, u8), expected: (u8, u8, u8)| {
+            actual.0.abs_diff(expected.0) <= 12
+                && actual.1.abs_diff(expected.1) <= 12
+                && actual.2.abs_diff(expected.2) <= 12
+        };
+        let wallpaper = sample(&pixels, w as usize, cx + 960.0 * u, cy + 120.0 * u);
+        let pebbles = sample(&pixels, w as usize, cx + 960.0 * u, cy + 1055.0 * u);
+        assert!(
+            near(wallpaper, (128, 134, 156)),
+            "{w}x{h}: sky wallpaper sample mismatch: {wallpaper:?}"
+        );
+        assert!(
+            near(pebbles, (63, 67, 70)),
+            "{w}x{h}: pebbles wallpaper sample mismatch: {pebbles:?}"
+        );
         let status = sample(
             &pixels,
             w as usize,
