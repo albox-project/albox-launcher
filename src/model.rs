@@ -44,6 +44,8 @@ pub fn valid_id(id: &str) -> bool {
         && !id.contains("..")
 }
 
+pub const TILE_PALETTE: [&str; 5] = ["#7fbbe8", "#e88f7f", "#c07dd6", "#e96464", "#969696"];
+
 /// Only dispatcher-supplied entries become installed-app tiles. Never resolve icon paths.
 pub fn catalog_tiles(apps: &serde_json::Value) -> Result<Vec<Tile>, String> {
     let apps = apps.as_array().ok_or("invalid dispatcher catalog")?;
@@ -64,13 +66,20 @@ pub fn catalog_tiles(apps: &serde_json::Value) -> Result<Vec<Tile>, String> {
             id: app.id,
             label: app.name,
             icon,
-            color: "#315c9b".into(),
+            color: TILE_PALETTE[0].into(),
             kind: TileKind::App,
             action: TileAction::Dispatcher,
             icon_path: None,
         });
     }
-    Ok(sorted.into_values().collect())
+    Ok(sorted
+        .into_values()
+        .enumerate()
+        .map(|(i, mut tile)| {
+            tile.color = TILE_PALETTE[i % TILE_PALETTE.len()].into();
+            tile
+        })
+        .collect())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

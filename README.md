@@ -2,8 +2,8 @@
 
 A small fullscreen TV home screen written in Rust and Slint for Albox Linux. It
 uses the `linuxsgc` Slint backend to display through simple-graphics-controller.
-The initial screen contains configurable placeholder tiles, a local clock, and
-a network status placeholder. It does not discover or launch applications.
+Installed applications are listed, launched, stopped, and activated through the
+dispatcher IPC broker at `/run/albox/ipc-broker.sock`.
 
 ## Build
 
@@ -15,27 +15,12 @@ cargo test --locked
 cargo check --locked
 ```
 
-The target image should install `tiles.toml` at
-`/usr/share/albox-launcher/tiles.toml`. During local development the app also
-looks for `data/tiles.toml` in its working directory. Missing or invalid data
-uses built-in defaults.
+## Layout and controls
 
-## Tile data
-
-`tiles.toml` contains a non-empty `[[tiles]]` array. Each entry has a unique
-display `id`, `label`, `icon`, hexadecimal `color` (`#RRGGBB` or `#RRGGBBAA`),
-and a `kind` of `app` or `settings`:
-
-```toml
-[[tiles]]
-id = "video"
-label = "Video"
-icon = "▶"
-color = "#315c9b"
-kind = "app"
-```
-
-Use arrow keys or a D-pad to move focus, Enter/OK to show placeholder feedback,
-and Escape/Backspace to dismiss it. A tile row has four columns; focus stops at
-the grid edges. Clock and network indicators are read-only; network state is
-reported as unknown until a source is provided.
+The home screen displays a top bar (hamburger menu button and status pill with
+Bluetooth, Wi-Fi, divider, and clock), three placeholder widget cards (`Widget 1`
+through `Widget 3`), the `Application` section header, and a five-column paged
+row of app tiles. Use arrow keys or a D-pad to move focus, Enter/OK to launch
+the focused app, hold Enter/OK or right-click for the context menu (`Start`,
+`Activate`, `Stop`, `Status`), `M` for the side menu, and Escape/Backspace to
+dismiss overlays.

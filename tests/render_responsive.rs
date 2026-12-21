@@ -66,7 +66,7 @@ fn fourteen_tiles_page_and_resize_without_losing_focus() {
             renderer.render(&mut pixels, w);
         });
         let u = ui.get_u();
-        let x = (ui.get_row_x() + 2.0 * 355.0 * u + 30.0 * u) as usize;
+        let x = (ui.get_row_x() + 2.0 * 372.0 * u + 30.0 * u) as usize;
         let y = (ui.get_row_y() + 30.0 * u) as usize;
         let p = pixels[y * w + x];
         assert!(

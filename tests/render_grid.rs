@@ -41,17 +41,18 @@ fn five_tiles_render_with_solid_focus_without_animation() {
             renderer.render(&mut pixels, w);
         });
         let u = ui.get_u();
-        let x = (ui.get_row_x() + 355.0 * u + 150.0 * u) as usize;
-        let ring = (0..26).any(|dy| {
-            let p = pixels[(ui.get_row_y() as usize + dy) * w + x];
-            p.red > 200 && p.green > 120 && p.green < 210 && p.blue < 100
+        let x = (ui.get_row_x() + 372.0 * u + 170.0 * u) as usize;
+        let top = (ui.get_row_y() - 14.0 * u) as usize;
+        let ring = (0..14).any(|dy| {
+            let p = pixels[(top + dy) * w + x];
+            p.red > 220 && p.green > 220 && p.blue > 220
         });
         assert!(ring, "{w}x{h}: second focus ring not painted");
-        let first_x = (ui.get_row_x() + 150.0 * u) as usize;
+        let first_x = (ui.get_row_x() + 170.0 * u) as usize;
         assert!(
-            !(0..26).any(|dy| {
-                let p = pixels[(ui.get_row_y() as usize + dy) * w + first_x];
-                p.red > 200 && p.green > 120 && p.green < 210 && p.blue < 100
+            !(0..14).any(|dy| {
+                let p = pixels[(top + dy) * w + first_x];
+                p.red > 220 && p.green > 220 && p.blue > 220
             }),
             "{w}x{h}: first tile retained focus ring"
         );

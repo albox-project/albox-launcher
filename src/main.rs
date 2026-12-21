@@ -58,6 +58,7 @@ pub struct LauncherHandles {
     pub state: Rc<Cell<usize>>,
     pub hold_timer: Rc<slint::Timer>,
     pub toast_timer: Rc<slint::Timer>,
+    pub clock_timer: Rc<slint::Timer>,
     pub running: Rc<RefCell<HashSet<String>>>,
     pub available: Rc<Cell<bool>>,
 }
@@ -147,10 +148,22 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
         state: Rc::new(Cell::new(0)),
         hold_timer: Rc::new(slint::Timer::default()),
         toast_timer: Rc::new(slint::Timer::default()),
+        clock_timer: Rc::new(slint::Timer::default()),
         running: Rc::new(RefCell::new(HashSet::new())),
         available: Rc::new(Cell::new(false)),
     });
     window.set_tiles(handles.views.clone().into());
+    window.set_clock_text(local_time_text().into());
+    let clock_weak = window.as_weak();
+    handles.clock_timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_secs(30),
+        move || {
+            if let Some(w) = clock_weak.upgrade() {
+                w.set_clock_text(local_time_text().into());
+            }
+        },
+    );
     let weak = window.as_weak();
     handles.toast_timer.start(
         slint::TimerMode::SingleShot,
@@ -428,6 +441,16 @@ fn deliver_update(
         // into an undrainable channel. Dropping the window will terminate the process.
     }
 }
+pub fn local_time_text() -> String {
+    let now = unsafe { libc::time(std::ptr::null_mut()) };
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let ok = unsafe { libc::localtime_r(&now, &mut tm) };
+    if ok.is_null() {
+        return "12:00".into();
+    }
+    format!("{}:{:02}", tm.tm_hour, tm.tm_min)
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     match std::env::var("SLINT_BACKEND") {
         Ok(request) if request.contains("software") => println!(

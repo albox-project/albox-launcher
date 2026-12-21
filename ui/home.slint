@@ -18,11 +18,6 @@ component TileArtwork inherits Rectangle {
         width: parent.width; height: parent.height;
         source: root.data.image; image-fit: cover;
     }
-    if !root.data.has-icon-image: Text {
-        width: parent.width; height: parent.height;
-        text: root.data.icon; font-size: 64 * root.u;
-        color: Theme.text; horizontal-alignment: center; vertical-alignment: center;
-    }
 }
 
 component Tile inherits Rectangle {
@@ -31,17 +26,19 @@ component Tile inherits Rectangle {
     in property <bool> focused;
     in property <bool> pressed;
     callback hovered(); callback clicked(); callback scrolled(length); callback context-menu();
-    width: 300 * u; height: 210 * u;
-    TileArtwork { width: parent.width; height: 168 * root.u; data: root.data; u: root.u; }
+    TileArtwork { width: parent.width; height: parent.height; data: root.data; u: root.u; }
     if root.focused: Rectangle {
-        width: parent.width; height: 168 * root.u;
-        border-radius: 12 * root.u; border-width: 4 * root.u;
-        border-color: Theme.accent;
+        x: -14 * root.u; y: -14 * root.u;
+        width: parent.width + 28 * root.u; height: parent.height + 28 * root.u;
+        border-radius: 24 * root.u; border-width: 8 * root.u;
+        border-color: #FFFFFF;
+        background: transparent;
     }
     Text {
-        y: 174 * root.u; width: parent.width; height: 30 * root.u;
-        text: root.data.label; color: Theme.text;
-        font-size: 21 * root.u; overflow: elide;
+        width: parent.width; height: parent.height;
+        text: root.data.label; color: #111111;
+        font-size: 24 * root.u; overflow: elide;
+        horizontal-alignment: center; vertical-alignment: center;
     }
     TouchArea {
         pointer-event(event) => {
@@ -56,18 +53,12 @@ component Tile inherits Rectangle {
 component WidgetCard inherits Rectangle {
     in property <length> u;
     in property <string> title;
-    in property <string> detail;
-    background: #ffffff18;
-    border-radius: 22 * u;
-    border-width: 1 * u;
-    border-color: #ffffff30;
+    background: #b4b4b480;
+    border-radius: 24 * u;
     Text {
-        x: 28 * root.u; y: 24 * root.u;
-        text: root.title; color: Theme.text; font-size: 25 * root.u;
-    }
-    Text {
-        x: 28 * root.u; y: 80 * root.u;
-        text: root.detail; color: Theme.text-dim; font-size: 18 * root.u;
+        width: parent.width; height: parent.height;
+        text: root.title; color: #111111; font-size: 28 * root.u;
+        horizontal-alignment: center; vertical-alignment: center;
     }
 }
 
@@ -87,20 +78,26 @@ export component MainWindow inherits Window {
     out property <length> u: min(root.width / 1920, root.height / 1080);
     out property <length> canvas-x: (root.width - 1920 * root.u) / 2;
     out property <length> canvas-y: (root.height - 1080 * root.u) / 2;
-    out property <length> row-x: root.canvas-x + 100 * root.u;
-    out property <length> row-y: root.canvas-y + 438 * root.u;
-    out property <length> row-width: 1720 * root.u;
-    out property <length> row-height: 210 * root.u;
-    out property <length> card-x: root.canvas-x + 100 * root.u;
-    out property <length> card-y: root.canvas-y + 710 * root.u;
-    out property <length> card-width: 546 * root.u;
-    out property <length> card-height: 245 * root.u;
-    out property <length> status-x: root.canvas-x + 1440 * root.u;
-    out property <length> status-y: root.canvas-y + 50 * root.u;
-    out property <length> status-width: 380 * root.u;
-    out property <length> status-height: 66 * root.u;
-    out property <length> hamburger-x: root.canvas-x + 100 * root.u;
-    out property <length> hamburger-y: root.canvas-y + 50 * root.u;
+    out property <length> tile-width: 340 * root.u;
+    out property <length> tile-pitch: 372 * root.u;
+    out property <length> row-x: root.canvas-x + 46 * root.u;
+    out property <length> row-y: root.canvas-y + 835 * root.u;
+    out property <length> row-width: 4 * root.tile-pitch + root.tile-width;
+    out property <length> row-height: 191 * root.u;
+    out property <length> card-x: root.canvas-x + 46 * root.u;
+    out property <length> card-y: root.canvas-y + 161 * root.u;
+    out property <length> card1-y: root.card-y + 12 * root.u;
+    out property <length> card-pitch: 639 * root.u;
+    out property <length> card-width: 550 * root.u;
+    out property <length> card-height: 550 * root.u;
+    out property <length> status-x: root.canvas-x + 1607 * root.u;
+    out property <length> status-y: root.canvas-y + 43 * root.u;
+    out property <length> status-width: 267 * root.u;
+    out property <length> status-height: 60 * root.u;
+    out property <length> hamburger-x: root.canvas-x + 46 * root.u;
+    out property <length> hamburger-y: root.canvas-y + 43 * root.u;
+    out property <length> hamburger-width: 60 * root.u;
+    out property <length> hamburger-height: 60 * root.u;
     out property <length> menu-x: root.canvas-x + 70 * root.u;
     out property <length> menu-y: root.canvas-y + 140 * root.u;
     out property <length> menu-width: 400 * root.u;
@@ -183,50 +180,58 @@ export component MainWindow inherits Window {
     }
     Rectangle {
         x: root.hamburger-x; y: root.hamburger-y;
-        width: 66 * root.u; height: 66 * root.u;
-        border-radius: 33 * root.u; background: #ffffff30;
+        width: root.hamburger-width; height: root.hamburger-height;
+        border-radius: 30 * root.u; background: #d7d7dacc;
         for bar in 3: Rectangle {
             x: (parent.width - 29 * root.u) / 2;
-            y: 23 * root.u + bar * 8 * root.u;
+            y: 21 * root.u + bar * 8 * root.u;
             width: 29 * root.u; height: 3 * root.u;
             border-radius: 1.5 * root.u;
-            background: Theme.text;
+            background: #000000;
         }
         TouchArea { clicked => { root.side-menu-open = !root.side-menu-open; root.menu-items = []; root.menu-selected = 0; } }
-    }
-    Text {
-        x: root.canvas-x + 190 * root.u; y: root.canvas-y + 56 * root.u;
-        text: "ALBOX"; color: Theme.text; font-size: 32 * root.u; font-weight: 700;
     }
     Rectangle {
         x: root.status-x; y: root.status-y;
         width: root.status-width; height: root.status-height;
-        border-radius: 33 * root.u; background: #ffffff25;
+        border-radius: 20 * root.u; background: #ccccccd9;
         Path {
-            x: 112 * root.u; y: 18 * root.u;
-            width: 19 * root.u; height: 30 * root.u;
+            x: 25 * root.u; y: 15 * root.u;
+            width: 17 * root.u; height: 30 * root.u;
             viewbox-width: 40.2167; viewbox-height: 63.3333;
-            fill: Theme.text;
+            fill: #000000;
             commands: "M19 63.3333V39.2667L4.43333 53.8333L0 49.4L17.7333 31.6667L0 13.9333L4.43333 9.5L19 24.0667V0H22.1667L40.2167 18.05L26.6 31.6667L40.2167 45.2833L22.1667 63.3333H19ZM25.3333 24.0667L31.35 18.05L25.3333 12.1917V24.0667ZM25.3333 51.1417L31.35 45.2833L25.3333 39.2667V51.1417Z";
         }
         Path {
-            x: 147 * root.u; y: 20 * root.u;
+            x: 70 * root.u; y: 17 * root.u;
             width: 36 * root.u; height: 25.5 * root.u;
             viewbox-width: 76; viewbox-height: 53.8333;
-            fill: Theme.text;
+            fill: #000000;
             commands: "M38 53.8333C35.7833 53.8333 33.9097 53.0681 32.3792 51.5375C30.8486 50.0069 30.0833 48.1333 30.0833 45.9167C30.0833 43.7 30.8486 41.8264 32.3792 40.2958C33.9097 38.7653 35.7833 38 38 38C40.2167 38 42.0903 38.7653 43.6208 40.2958C45.1514 41.8264 45.9167 43.7 45.9167 45.9167C45.9167 48.1333 45.1514 50.0069 43.6208 51.5375C42.0903 53.0681 40.2167 53.8333 38 53.8333ZM20.1083 35.9417L13.4583 29.1333C16.5722 26.0194 20.2271 23.5521 24.4229 21.7312C28.6188 19.9104 33.1444 19 38 19C42.8556 19 47.3813 19.9236 51.5771 21.7708C55.7729 23.6181 59.4278 26.125 62.5417 29.2917L55.8917 35.9417C53.5694 33.6194 50.8778 31.7986 47.8167 30.4792C44.7556 29.1597 41.4833 28.5 38 28.5C34.5167 28.5 31.2444 29.1597 28.1833 30.4792C25.1222 31.7986 22.4306 33.6194 20.1083 35.9417ZM6.65 22.4833L0 15.8333C4.85556 10.8722 10.5292 6.99306 17.0208 4.19583C23.5125 1.39861 30.5056 0 38 0C45.4944 0 52.4875 1.39861 58.9792 4.19583C65.4708 6.99306 71.1444 10.8722 76 15.8333L69.35 22.4833C65.2861 18.4194 60.5757 15.2396 55.2188 12.9437C49.8618 10.6479 44.1222 9.5 38 9.5C31.8778 9.5 26.1382 10.6479 20.7812 12.9437C15.4243 15.2396 10.7139 18.4194 6.65 22.4833Z";
         }
+        Rectangle {
+            x: 133 * root.u; y: 8 * root.u;
+            width: 1 * root.u; height: 44 * root.u;
+            background: #605e5d;
+        }
         Text {
-            x: 204 * root.u;
+            x: 161 * root.u;
             height: parent.height;
             text: root.clock-text;
-            color: Theme.text; font-size: 24 * root.u;
+            color: #000000; font-size: 26 * root.u;
             vertical-alignment: center;
         }
     }
+    for k in 3: WidgetCard {
+        x: root.card-x + k * root.card-pitch;
+        y: k == 0 ? root.card1-y : root.card-y;
+        width: root.card-width; height: root.card-height;
+        u: root.u;
+        title: k == 0 ? "Widget 1" : k == 1 ? "Widget 2" : "Widget 3";
+    }
     Text {
-        x: root.row-x; y: root.canvas-y + 366 * root.u;
-        text: "Apps"; color: Theme.text; font-size: 36 * root.u;
+        x: root.canvas-x + 48 * root.u; y: root.canvas-y + 761 * root.u;
+        text: "Application"; color: Theme.text; font-size: 28 * root.u;
     }
     if root.tiles.length == 0: Text {
         x: root.row-x; y: root.row-y; width: root.row-width;
@@ -234,8 +239,9 @@ export component MainWindow inherits Window {
     }
     for tile[i] in root.tiles: Tile {
         visible: i >= root.page-start && i < root.page-start + 5;
-        x: root.row-x + (i - root.page-start) * 355 * root.u;
+        x: root.row-x + (i - root.page-start) * root.tile-pitch;
         y: root.row-y;
+        width: root.tile-width; height: root.row-height;
         data: tile; u: root.u;
         focused: i == root.focused-index;
         pressed: root.pressed;
@@ -244,21 +250,14 @@ export component MainWindow inherits Window {
         scrolled(delta) => { root.tile-scrolled(delta); }
         context-menu => { root.tile-context-menu(i); }
     }
-    for k in 3: WidgetCard {
-        x: root.card-x + k * 587 * root.u;
-        y: root.card-y; width: root.card-width; height: root.card-height;
-        u: root.u;
-        title: k == 0 ? "Weather" : k == 1 ? "Now playing" : "Your day";
-        detail: k == 0 ? "Weather preview" : k == 1 ? "Media preview" : "Calendar preview";
-    }
     if root.toast != "": Rectangle {
-        x: root.row-x; y: root.canvas-y + 980 * root.u;
+        x: root.canvas-x + 140 * root.u; y: root.canvas-y + 43 * root.u;
         width: 700 * root.u; height: 60 * root.u;
         background: Theme.surface; border-radius: 12 * root.u;
         Text { x: 20 * root.u; height: parent.height; text: root.toast; color: Theme.accent; vertical-alignment: center; }
     }
     if root.menu-items.length > 0 && !root.side-menu-open: Rectangle {
-        x: root.row-x + mod(root.focused-index, 5) * 355 * root.u;
+        x: root.row-x + mod(root.focused-index, 5) * root.tile-pitch;
         y: root.row-y - 230 * root.u;
         width: 250 * root.u; height: 224 * root.u;
         background: Theme.surface; border-radius: 12 * root.u;
