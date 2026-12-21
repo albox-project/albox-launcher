@@ -634,7 +634,12 @@ fn assert_production_catalog_flow(
         renderer.render(&mut pixels, 1920);
     });
 
-    // Empty catalog: Up focuses hamburger, Return opens drawer, Key::Menu closes, Down clears.
+    // Empty catalog: Up #1 -> Widgets, Up #2 -> Hamburger, Return opens drawer,
+    // Key::Menu closes, Down returns to Widgets, second Down stays on Widgets.
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
+    assert!(ui.get_widgets_focused());
+    assert!(!ui.get_hamburger_focused());
     key(window, Key::UpArrow);
     release(window, Key::UpArrow);
     assert!(ui.get_hamburger_focused());
@@ -649,6 +654,13 @@ fn assert_production_catalog_flow(
     key(window, Key::DownArrow);
     release(window, Key::DownArrow);
     assert!(!ui.get_hamburger_focused());
+    assert!(ui.get_widgets_focused());
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert!(ui.get_widgets_focused());
+    // Reset to Apps section for the 5-tile tests below.
+    ui.set_widgets_focused(false);
+    handles.home_section.set(controller::HomeSection::Apps);
 
     // 5-entry catalog with ID order reversed from name order.
     let tiles = catalog_tiles(&serde_json::json!([
@@ -693,7 +705,12 @@ fn assert_production_catalog_flow(
     release(window, Key::Escape);
     assert_eq!(ui.get_menu_items().row_count(), 0);
 
-    // 5-tile catalog (focused index 1): Up focuses hamburger, render focus ring check.
+    // 5-tile catalog (focused index 1): Up #1 -> Widgets, Up #2 -> Hamburger.
+    // Hamburger uses a white fill and NO outer ring.
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
+    assert!(ui.get_widgets_focused());
+    assert!(!ui.get_hamburger_focused());
     key(window, Key::UpArrow);
     release(window, Key::UpArrow);
     assert!(ui.get_hamburger_focused());
@@ -701,23 +718,24 @@ fn assert_production_catalog_flow(
     window.draw_if_needed(|renderer| {
         renderer.render(&mut pixels, 1920);
     });
+    let fill_px = sample(&pixels, 1920, 54.0, 73.0);
     let ring_px = sample(&pixels, 1920, 76.0, 33.0);
-    let gap_px = sample(&pixels, 1920, 76.0, 40.0);
     let tile1_ring_px = sample(&pixels, 1920, 588.0, 824.0);
     assert!(
-        near8(ring_px, (255, 255, 255)),
-        "hamburger focus ring pixel not white: {ring_px:?}"
+        near8(fill_px, (255, 255, 255)),
+        "hamburger focused fill pixel not white: {fill_px:?}"
     );
     assert!(
-        !near8(gap_px, (255, 255, 255)),
-        "hamburger focus gap pixel should not be white: {gap_px:?}"
+        !near8(ring_px, (255, 255, 255)),
+        "hamburger should not have an outer ring when focused: {ring_px:?}"
     );
     assert!(
         !near8(tile1_ring_px, (255, 255, 255)),
         "tile 1 ring pixel should not be white while hamburger is focused: {tile1_ring_px:?}"
     );
 
-    // While hamburger focused: Left/Right/Up are no-ops; Down clears focus preserving index 1.
+    // While hamburger focused: Left/Right/Up are no-ops; Down clears focus back to Widgets,
+    // second Down returns to Apps row preserving index 1.
     for dir in [Key::LeftArrow, Key::RightArrow, Key::UpArrow] {
         key(window, dir);
         release(window, dir);
@@ -727,9 +745,16 @@ fn assert_production_catalog_flow(
     key(window, Key::DownArrow);
     release(window, Key::DownArrow);
     assert!(!ui.get_hamburger_focused());
+    assert!(ui.get_widgets_focused());
+    assert_eq!(ui.get_focused_index(), 1);
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert!(!ui.get_widgets_focused());
     assert_eq!(ui.get_focused_index(), 1);
 
-    // Up from tile 1 -> Return press opens drawer, repeat & release keep it open, Key::Menu closes, Escape clears.
+    // Up #1 -> Widgets, Up #2 -> Hamburger -> Return press opens drawer, repeat & release keep it open, Key::Menu closes, Escape clears.
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
     key(window, Key::UpArrow);
     release(window, Key::UpArrow);
     assert!(ui.get_hamburger_focused());
@@ -749,6 +774,9 @@ fn assert_production_catalog_flow(
     key(window, Key::Escape);
     release(window, Key::Escape);
     assert!(!ui.get_hamburger_focused());
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert!(!ui.get_widgets_focused());
 
     // Key::Menu clears a populated context menu and resets nonzero menu_selected.
     ui.invoke_tile_context_menu(1);
@@ -796,6 +824,8 @@ fn assert_production_catalog_flow(
     // (c) Hamburger focused: repeat must not open drawer.
     key(window, Key::UpArrow);
     release(window, Key::UpArrow);
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
     assert!(ui.get_hamburger_focused());
     press_repeat(Key::Return);
     assert!(!ui.get_side_menu_open());
@@ -804,6 +834,9 @@ fn assert_production_catalog_flow(
     key(window, Key::DownArrow);
     release(window, Key::DownArrow);
     assert!(!ui.get_hamburger_focused());
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert!(!ui.get_widgets_focused());
 
     // (d) Tile focused: repeat must not start hold or launch on release.
     press_repeat(Key::Return);
@@ -955,6 +988,10 @@ fn assert_production_catalog_flow(
             key(window, Key::DownArrow);
             release(window, Key::DownArrow);
         }
+        if ui.get_widgets_focused() {
+            key(window, Key::DownArrow);
+            release(window, Key::DownArrow);
+        }
 
         // (b) Release before deadline.
         key(window, Key::Return);
@@ -1006,6 +1043,10 @@ fn assert_production_catalog_flow(
         assert_eq!(ui.get_menu_items().row_count(), 0, "{kind} (b) late menu");
         assert!(rx.try_recv().is_err(), "{kind} (b) late launch");
         if ui.get_hamburger_focused() {
+            key(window, Key::DownArrow);
+            release(window, Key::DownArrow);
+        }
+        if ui.get_widgets_focused() {
             key(window, Key::DownArrow);
             release(window, Key::DownArrow);
         }
@@ -1063,7 +1104,7 @@ fn assert_production_catalog_flow(
     click(window, 453.0, 87.0);
     assert!(!ui.get_side_menu_open());
 
-    // Side-menu keyboard nav.
+    // Side-menu keyboard nav (row 1 is "Apps", enters Grid; Escape returns to Home).
     window.dispatch_event(WindowEvent::KeyPressed { text: "m".into() });
     assert!(ui.get_side_menu_open());
     assert_eq!(ui.get_menu_selected(), 0);
@@ -1072,7 +1113,11 @@ fn assert_production_catalog_flow(
     key(window, Key::Return);
     release(window, Key::Return);
     assert!(!ui.get_side_menu_open());
+    assert!(ui.get_grid_view());
     assert!(rx.try_recv().is_err());
+    key(window, Key::Escape);
+    release(window, Key::Escape);
+    assert!(!ui.get_grid_view());
 
     // Return ownership across snapshot.
     window.dispatch_event(WindowEvent::KeyPressed { text: "m".into() });
@@ -1101,7 +1146,7 @@ fn assert_production_catalog_flow(
     ui.invoke_side_menu_clicked(0);
     assert!(!ui.get_side_menu_open());
 
-    // Multi-page (6 tiles): Up from page 2 (index 5) pages to 0 first, second Up focuses hamburger.
+    // Multi-page (6 tiles): Up #1 from Apps row moves to Widgets, Up #2 focuses hamburger.
     handles.apply(
         ui,
         Update::Snapshot {
@@ -1118,20 +1163,24 @@ fn assert_production_catalog_flow(
         },
     );
     handles.state.set(5);
+    handles.home_apps_last_focus.set(5);
     ui.set_focused_index(5);
     assert_eq!(ui.get_page_start(), 5);
     key(window, Key::UpArrow);
     release(window, Key::UpArrow);
+    assert!(ui.get_widgets_focused());
     assert!(!ui.get_hamburger_focused());
-    assert_eq!(ui.get_focused_index(), 0);
+    assert_eq!(ui.get_focused_index(), 5);
     key(window, Key::UpArrow);
     release(window, Key::UpArrow);
     assert!(ui.get_hamburger_focused());
-    assert_eq!(ui.get_focused_index(), 0);
+    assert_eq!(ui.get_focused_index(), 5);
 
     // tile_hovered / tile_scrolled / tile_context_menu / Update::Snapshot clear hamburger_focused.
     ui.invoke_tile_hovered(0);
     assert!(!ui.get_hamburger_focused());
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
     key(window, Key::UpArrow);
     release(window, Key::UpArrow);
     assert!(ui.get_hamburger_focused());
@@ -1139,11 +1188,15 @@ fn assert_production_catalog_flow(
     assert!(!ui.get_hamburger_focused());
     key(window, Key::UpArrow);
     release(window, Key::UpArrow);
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
     assert!(ui.get_hamburger_focused());
     ui.invoke_tile_context_menu(0);
     assert!(!ui.get_hamburger_focused());
     key(window, Key::Escape);
     release(window, Key::Escape);
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
     key(window, Key::UpArrow);
     release(window, Key::UpArrow);
     assert!(ui.get_hamburger_focused());
@@ -1159,6 +1212,506 @@ fn assert_production_catalog_flow(
         },
     );
     assert!(!ui.get_hamburger_focused());
+    ui.set_widgets_focused(false);
+    handles.home_section.set(controller::HomeSection::Apps);
+}
+
+fn assert_figma_apps_grid(
+    window: &MinimalSoftwareWindow,
+    ui: &MainWindow,
+    handles: &controller::LauncherHandles,
+    rx: &Receiver<Command>,
+) {
+    let tiles_7 = catalog_tiles(&serde_json::json!([
+        {"id":"com.albox.app.a","name":"App A"},
+        {"id":"com.albox.app.b","name":"App B"},
+        {"id":"com.albox.app.c","name":"App C"},
+        {"id":"com.albox.app.d","name":"App D"},
+        {"id":"com.albox.app.e","name":"App E"},
+        {"id":"com.albox.app.f","name":"App F"},
+        {"id":"com.albox.app.g","name":"App G"}
+    ]))
+    .unwrap();
+    ui.set_clock_text("9:41".into());
+    handles.apply(
+        ui,
+        Update::Snapshot {
+            tiles: tiles_7,
+            running: HashSet::new(),
+        },
+    );
+    // Reset any prior grid_last_focus from earlier tests.
+    handles.grid_last_focus.set(0);
+
+    // Enter Grid via side menu ("M", DownArrow, Return).
+    key(window, Key::Menu);
+    release(window, Key::Menu);
+    assert!(ui.get_side_menu_open());
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    key(window, Key::Return);
+    release(window, Key::Return);
+    assert!(!ui.get_side_menu_open());
+    assert!(ui.get_grid_view());
+    assert!(!ui.get_widgets_focused());
+    assert!(!ui.get_hamburger_focused());
+    assert_eq!(ui.get_focused_index(), 0);
+
+    // Rendered probes at 1920x1080 and 3840x2160.
+    let expected_colors = [
+        (127, 187, 232), // App A
+        (232, 143, 127), // App B
+        (192, 125, 214), // App C
+        (233, 100, 100), // App D
+        (150, 150, 150), // App E
+        (159, 232, 127), // App F
+        (225, 232, 127), // App G
+    ];
+    for (w, h) in [(1920, 1080), (3840, 2160)] {
+        window.set_size(slint::PhysicalSize::new(w, h));
+        let u = (w as f32 / 1920.0).min(h as f32 / 1080.0);
+        let (cx, cy) = ((w as f32 - 1920.0 * u) / 2.0, (h as f32 - 1080.0 * u) / 2.0);
+        for (name, actual, expected) in [
+            ("grid-row1-y", ui.get_grid_row1_y(), cy + 173.0 * u),
+            ("grid-row-pitch", ui.get_grid_row_pitch(), 252.0 * u),
+            ("row-x", ui.get_row_x(), cx + 46.0 * u),
+            ("tile-width", ui.get_tile_width(), 340.0 * u),
+            ("tile-pitch", ui.get_tile_pitch(), 372.0 * u),
+            ("row-height", ui.get_row_height(), 191.0 * u),
+        ] {
+            assert!(
+                (actual - expected).abs() <= 1.0 * u,
+                "grid {w}x{h}: {name} mismatch: {actual} vs {expected}"
+            );
+        }
+        // Focus App B (index 1) for ring probe.
+        ui.set_focused_index(1);
+        handles.state.set(1);
+        let mut pixels = vec![
+            slint::platform::software_renderer::PremultipliedRgbaColor::default();
+            w as usize * h as usize
+        ];
+        window.draw_if_needed(|renderer| {
+            renderer.render(&mut pixels, w as usize);
+        });
+        let (wu, hu) = (w as usize, h as usize);
+        let scale = u * u;
+        for (i, expected) in expected_colors.iter().enumerate() {
+            let col = i % 5;
+            let row = i / 5;
+            let bx = 46.0 + col as f32 * 372.0;
+            let by = 173.0 + row as f32 * 252.0;
+            inside(
+                cx + bx * u,
+                cy + by * u,
+                340.0 * u,
+                191.0 * u,
+                cx,
+                cy,
+                u,
+            );
+            let tl = median3(
+                &pixels,
+                wu,
+                hu,
+                cx + (bx + 30.0) * u,
+                cy + (by + 30.0) * u,
+            );
+            assert!(
+                near(tl, *expected),
+                "grid {w}x{h}: tile {i} top-left mismatch: {tl:?} vs {expected:?}"
+            );
+            let br = median3(
+                &pixels,
+                wu,
+                hu,
+                cx + (bx + 310.0) * u,
+                cy + (by + 165.0) * u,
+            );
+            assert!(
+                near(br, *expected),
+                "grid {w}x{h}: tile {i} bottom-right mismatch: {br:?} vs {expected:?}"
+            );
+            let lbl = count_lum(
+                &pixels,
+                wu,
+                cx + (bx + 90.0) * u,
+                cy + (by + 65.0) * u,
+                cx + (bx + 250.0) * u,
+                cy + (by + 125.0) * u,
+                |l| l < 80,
+            );
+            let min = (80.0 * scale) as usize;
+            assert!(
+                lbl >= min,
+                "grid {w}x{h}: tile {i} label dark pixels {lbl} < {min}"
+            );
+        }
+        // Empty row-2 slots and hidden Home "Application" header band.
+        for (name, px, py, expected) in [
+            ("empty col C", 960.0, 520.0, (169, 178, 182)),
+            ("empty col D", 1332.0, 520.0, (29, 41, 39)),
+            ("empty col E", 1704.0, 520.0, (131, 98, 50)),
+            ("sky", 960.0, 120.0, (127, 135, 156)),
+            ("row gap", 960.0, 400.0, (130, 134, 145)),
+            ("below App F", 216.0, 650.0, (27, 57, 45)),
+            ("hidden Application band", 100.0, 775.0, (10, 34, 21)),
+        ] {
+            let actual = median3(&pixels, wu, hu, cx + px * u, cy + py * u);
+            if matches!(name, "row gap" | "below App F") {
+                assert!(
+                    !near(actual, (232, 143, 127)) && !near(actual, (159, 232, 127)),
+                    "grid {w}x{h}: {name} unexpectedly covered by tile at ({px},{py}): {actual:?}"
+                );
+            } else {
+                assert!(
+                    near(actual, expected),
+                    "grid {w}x{h}: {name} mismatch at ({px},{py}): {actual:?} vs {expected:?}"
+                );
+            }
+        }
+        let app_header = count_lum(
+            &pixels,
+            wu,
+            cx + 46.0 * u,
+            cy + 755.0 * u,
+            cx + 260.0 * u,
+            cy + 810.0 * u,
+            |l| l > 180,
+        );
+        assert_eq!(
+            app_header, 0,
+            "grid {w}x{h}: Application header should be hidden in Grid"
+        );
+        // App B focus ring check.
+        for (px, py) in [(588.0, 162.0), (588.0, 374.0), (407.0, 270.0), (768.0, 270.0)] {
+            let p = sample(&pixels, wu, cx + px * u, cy + py * u);
+            assert!(
+                near8(p, (255, 255, 255)),
+                "grid {w}x{h}: App B ring not white at ({px},{py}): {p:?}"
+            );
+        }
+        let gap = sample(&pixels, wu, cx + 588.0 * u, cy + 169.0 * u);
+        assert!(
+            !near8(gap, (255, 255, 255)),
+            "grid {w}x{h}: App B ring gap should not be white: {gap:?}"
+        );
+        // Hamburger focus in Grid: white fill, no ring, no App B ring.
+        key(window, Key::UpArrow);
+        release(window, Key::UpArrow);
+        assert!(ui.get_hamburger_focused());
+        window.draw_if_needed(|renderer| {
+            renderer.render(&mut pixels, w as usize);
+        });
+        assert!(near8(
+            sample(&pixels, wu, cx + 54.0 * u, cy + 73.0 * u),
+            (255, 255, 255)
+        ));
+        assert!(!near8(
+            sample(&pixels, wu, cx + 76.0 * u, cy + 33.0 * u),
+            (255, 255, 255)
+        ));
+        assert!(!near8(
+            sample(&pixels, wu, cx + 588.0 * u, cy + 162.0 * u),
+            (255, 255, 255)
+        ));
+        key(window, Key::DownArrow);
+        release(window, Key::DownArrow);
+        assert!(!ui.get_hamburger_focused());
+        assert_eq!(ui.get_focused_index(), 1);
+    }
+
+    // Key graph & wrap (7 tiles).
+    window.set_size(slint::PhysicalSize::new(1920, 1080));
+    handles.state.set(0);
+    ui.set_focused_index(0);
+    key(window, Key::LeftArrow);
+    release(window, Key::LeftArrow);
+    assert_eq!(ui.get_focused_index(), 6);
+    key(window, Key::RightArrow);
+    release(window, Key::RightArrow);
+    assert_eq!(ui.get_focused_index(), 0);
+    key(window, Key::RightArrow);
+    release(window, Key::RightArrow);
+    assert_eq!(ui.get_focused_index(), 1);
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert_eq!(ui.get_focused_index(), 6);
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
+    assert_eq!(ui.get_focused_index(), 1);
+    key(window, Key::LeftArrow);
+    release(window, Key::LeftArrow);
+    assert_eq!(ui.get_focused_index(), 0);
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert_eq!(ui.get_focused_index(), 5);
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert_eq!(ui.get_focused_index(), 5); // F clamps
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
+    assert_eq!(ui.get_focused_index(), 0);
+    // C Down clamps
+    handles.state.set(2);
+    ui.set_focused_index(2);
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert_eq!(ui.get_focused_index(), 2);
+    // E Up -> Hamburger -> Down -> E
+    handles.state.set(4);
+    ui.set_focused_index(4);
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
+    assert!(ui.get_hamburger_focused());
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert!(!ui.get_hamburger_focused());
+    assert_eq!(ui.get_focused_index(), 4);
+
+    // Hold-cancel regression in Grid: Return held on App A, advance 200ms, DownArrow to App F.
+    let advance_ms = |delta: u64| {
+        FAKE_TIME_MS.fetch_add(delta, Ordering::SeqCst);
+        slint::platform::update_timers_and_animations();
+    };
+    handles.state.set(0);
+    ui.set_focused_index(0);
+    key(window, Key::Return);
+    advance_ms(200);
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert_eq!(ui.get_focused_index(), 5);
+    advance_ms(controller::HOLD_MS);
+    assert_eq!(ui.get_menu_items().row_count(), 0);
+    release(window, Key::Return);
+    assert!(rx.try_recv().is_err());
+
+    handles.state.set(0);
+    ui.set_focused_index(0);
+    key(window, Key::Return);
+    advance_ms(200);
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert_eq!(ui.get_focused_index(), 5);
+    release(window, Key::Return);
+    assert!(rx.try_recv().is_err());
+    advance_ms(controller::HOLD_MS);
+    assert_eq!(ui.get_menu_items().row_count(), 0);
+
+    // Rust-layer test seam: invoke_move_focus(3) bypasses key-handler so src/main.rs cancel_hold
+    // is the sole cancellation path.
+    handles.state.set(0);
+    ui.set_focused_index(0);
+    key(window, Key::Return);
+    advance_ms(200);
+    ui.invoke_move_focus(3);
+    assert_eq!(ui.get_focused_index(), 5);
+    advance_ms(controller::HOLD_MS);
+    assert_eq!(ui.get_menu_items().row_count(), 0);
+    release(window, Key::Return);
+    assert!(rx.try_recv().is_err());
+
+    handles.state.set(0);
+    ui.set_focused_index(0);
+    key(window, Key::Return);
+    advance_ms(200);
+    ui.invoke_move_focus(3);
+    assert_eq!(ui.get_focused_index(), 5);
+    release(window, Key::Return);
+    assert!(rx.try_recv().is_err());
+    advance_ms(controller::HOLD_MS);
+    assert_eq!(ui.get_menu_items().row_count(), 0);
+
+    // Grid context menu rendered bounds, ring clearance, & hover/scroll guard.
+    let mut ctx_pixels =
+        vec![slint::platform::software_renderer::PremultipliedRgbaColor::default(); 1920 * 1080];
+    for (idx, expected_id) in [(0usize, "com.albox.app.a"), (5usize, "com.albox.app.f")] {
+        handles.state.set(idx);
+        ui.set_focused_index(idx as i32);
+        ui.invoke_tile_context_menu(idx as i32);
+        assert_eq!(ui.get_menu_items().row_count(), 4);
+        window.draw_if_needed(|renderer| {
+            renderer.render(&mut ctx_pixels, 1920);
+        });
+        let row = (idx / 5) as f32;
+        let ring_bottom = 173.0 + row * 252.0 + 191.0 + 14.0;
+        let popup_top = ring_bottom + 6.0;
+        let popup_bottom = popup_top + 224.0;
+        assert!(popup_bottom <= 1080.0);
+        // Rendered white outer ring bottom stroke.
+        let ring_px = sample(&ctx_pixels, 1920, 216.0, ring_bottom - 3.0);
+        assert!(
+            near8(ring_px, (255, 255, 255)),
+            "grid ctx row {row}: ring bottom not white: {ring_px:?}"
+        );
+        // 6 px gap below outer ring must not be covered by popup's selected Start item (accent).
+        let gap_px = sample(&ctx_pixels, 1920, 216.0, ring_bottom + 3.0);
+        assert!(
+            !near8(gap_px, (245, 165, 36)),
+            "grid ctx row {row}: popup leaked into ring gap: {gap_px:?}"
+        );
+        // Selected item (Start) is Theme.accent (#F5A524); bottom item is Theme.surface (#1C1F26).
+        let start_px = sample(&ctx_pixels, 1920, 216.0, popup_top + 28.0);
+        assert!(
+            near8(start_px, (245, 165, 36)),
+            "grid ctx row {row}: Start item not accent at popup_top+28: {start_px:?}"
+        );
+        let bottom_px = sample(&ctx_pixels, 1920, 216.0, popup_bottom - 20.0);
+        assert!(
+            near8(bottom_px, (28, 31, 38)),
+            "grid ctx row {row}: bottom item not surface at popup_bottom-20: {bottom_px:?}"
+        );
+        // Guarded hover and scroll independently must not retarget focused_index or Start command.
+        ui.invoke_tile_hovered(3);
+        assert_eq!(ui.get_focused_index(), idx as i32);
+        ui.invoke_tile_scrolled(-120.0);
+        assert_eq!(ui.get_focused_index(), idx as i32);
+        key(window, Key::Return);
+        release(window, Key::Return);
+        let cmd = rx.try_recv().unwrap();
+        assert_eq!(cmd.op, Operation::Launch);
+        assert_eq!(cmd.id, expected_id);
+        assert_eq!(ui.get_menu_items().row_count(), 0);
+        assert!(ui.get_grid_view());
+        // Escape dismisses the popup without leaving Grid or dispatching a command.
+        ui.invoke_tile_context_menu(idx as i32);
+        assert_eq!(ui.get_menu_items().row_count(), 4);
+        key(window, Key::Escape);
+        release(window, Key::Escape);
+        assert_eq!(ui.get_menu_items().row_count(), 0);
+        assert!(ui.get_grid_view());
+        assert!(rx.try_recv().is_err());
+    }
+
+    // 12-tile (>10) Grid pagination.
+    let tiles_12: Vec<_> = (0..12)
+        .map(|i| {
+            serde_json::json!({
+                "id": format!("com.albox.app.{:02}", i),
+                "name": format!("App {}", (b'A' + i) as char)
+            })
+        })
+        .collect();
+    handles.apply(
+        ui,
+        Update::Snapshot {
+            tiles: catalog_tiles(&serde_json::Value::Array(tiles_12)).unwrap(),
+            running: HashSet::new(),
+        },
+    );
+    handles.state.set(9);
+    ui.set_focused_index(9);
+    key(window, Key::RightArrow);
+    release(window, Key::RightArrow);
+    assert_eq!(ui.get_focused_index(), 10);
+    assert_eq!(ui.get_grid_page_start(), 10);
+    key(window, Key::LeftArrow);
+    release(window, Key::LeftArrow);
+    assert_eq!(ui.get_focused_index(), 9);
+    assert_eq!(ui.get_grid_page_start(), 0);
+    handles.state.set(11);
+    ui.set_focused_index(11);
+    key(window, Key::RightArrow);
+    release(window, Key::RightArrow);
+    assert_eq!(ui.get_focused_index(), 0);
+    key(window, Key::LeftArrow);
+    release(window, Key::LeftArrow);
+    assert_eq!(ui.get_focused_index(), 11);
+    handles.state.set(10);
+    ui.set_focused_index(10);
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert_eq!(ui.get_focused_index(), 10); // clamps
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
+    assert!(ui.get_hamburger_focused());
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert!(!ui.get_hamburger_focused());
+    assert_eq!(ui.get_focused_index(), 10);
+
+    // Per-section focus memory + snapshot remapping.
+    ui.invoke_side_menu_clicked(0); // Home
+    assert!(!ui.get_grid_view());
+    handles.home_apps_last_focus.set(2);
+    handles.state.set(2);
+    ui.set_focused_index(2);
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
+    assert!(ui.get_widgets_focused());
+    key(window, Key::RightArrow);
+    release(window, Key::RightArrow);
+    assert_eq!(ui.get_widget_focused_index(), 1);
+    ui.invoke_side_menu_clicked(1); // Apps (Grid)
+    assert!(ui.get_grid_view());
+    handles.state.set(11);
+    handles.grid_last_focus.set(11);
+    ui.set_focused_index(11);
+    ui.invoke_side_menu_clicked(0); // Home
+    assert!(ui.get_widgets_focused());
+    assert_eq!(ui.get_widget_focused_index(), 1);
+    assert_eq!(ui.get_focused_index(), 2);
+    assert_eq!(ui.get_page_start(), 0);
+    // Insert com.albox.app.01b before 02 -> moves 02 from 2 to 3, 11 from 11 to 12.
+    let mut tiles_13: Vec<_> = (0..12)
+        .map(|i| {
+            serde_json::json!({
+                "id": format!("com.albox.app.{:02}", i),
+                "name": format!("App {}", (b'A' + i) as char)
+            })
+        })
+        .collect();
+    tiles_13.push(serde_json::json!({"id": "com.albox.app.01b", "name": "New"}));
+    handles.apply(
+        ui,
+        Update::Snapshot {
+            tiles: catalog_tiles(&serde_json::Value::Array(tiles_13)).unwrap(),
+            running: HashSet::new(),
+        },
+    );
+    assert!(ui.get_widgets_focused());
+    assert_eq!(ui.get_focused_index(), 3);
+    assert_eq!(ui.get_page_start(), 0);
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert_eq!(ui.get_focused_index(), 3);
+    ui.invoke_side_menu_clicked(1); // Grid
+    assert_eq!(ui.get_focused_index(), 12);
+
+    // Empty-snapshot Grid enter/exit.
+    handles.apply(
+        ui,
+        Update::Snapshot {
+            tiles: vec![],
+            running: HashSet::new(),
+        },
+    );
+    assert!(ui.get_grid_view());
+    assert_eq!(ui.get_focused_index(), 0);
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
+    assert!(ui.get_hamburger_focused());
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert!(!ui.get_hamburger_focused());
+    key(window, Key::Escape);
+    release(window, Key::Escape);
+    assert!(!ui.get_grid_view());
+
+    // Restore 2 tiles for the trailing TouchArea shield callback probe.
+    handles.apply(
+        ui,
+        Update::Snapshot {
+            tiles: catalog_tiles(&serde_json::json!([
+                {"id":"com.albox.app.four","name":"Four"},
+                {"id":"com.albox.app.five","name":"Five"}
+            ]))
+            .unwrap(),
+            running: HashSet::new(),
+        },
+    );
+
+    println!("FIGMA_APPS_GRID PASS 1920x1080 3840x2160");
 }
 
 #[test]
@@ -1175,6 +1728,7 @@ fn figma_home_catalog_menu_and_geometry() {
     assert_figma_parity_fixture(&window, &ui, &handles);
     assert_side_menu_drawer(&window, &ui);
     assert_production_catalog_flow(&window, &ui, &handles, &rx);
+    assert_figma_apps_grid(&window, &ui, &handles, &rx);
 
     // Test-only callback probe proving the TouchArea shields block delivery before src/main.rs guards.
     let click_hits = Rc::new(std::cell::Cell::new(0usize));
@@ -1245,6 +1799,48 @@ fn figma_home_catalog_menu_and_geometry() {
     );
     click(window.as_ref(), 453.0, 87.0);
     assert!(!ui.get_side_menu_open());
+
+    // Slint-layer callback-spy probe proving ui/home.slint cancels tile Return holds on all
+    // arrow keys independently of src/main.rs:cancel_hold (on_move_focus stays wired).
+    let pressed_hits = Rc::new(std::cell::Cell::new(0usize));
+    let canceled_hits = Rc::new(std::cell::Cell::new(0usize));
+    let released_hits = Rc::new(std::cell::Cell::new(0usize));
+    {
+        let p = pressed_hits.clone();
+        ui.on_ok_pressed(move || p.set(p.get() + 1));
+    }
+    {
+        let c = canceled_hits.clone();
+        ui.on_ok_canceled(move || c.set(c.get() + 1));
+    }
+    {
+        let r = released_hits.clone();
+        ui.on_ok_released(move || r.set(r.get() + 1));
+    }
+    for (name, arrow) in [
+        ("left", Key::LeftArrow),
+        ("right", Key::RightArrow),
+        ("up", Key::UpArrow),
+        ("down", Key::DownArrow),
+    ] {
+        ui.set_side_menu_open(false);
+        ui.set_hamburger_focused(false);
+        ui.set_widgets_focused(false);
+        ui.set_menu_items(slint::ModelRc::default());
+        ui.set_grid_view(true);
+        handles.state.set(0);
+        ui.set_focused_index(0);
+        pressed_hits.set(0);
+        canceled_hits.set(0);
+        released_hits.set(0);
+        key(window.as_ref(), Key::Return);
+        assert_eq!(pressed_hits.get(), 1, "{name}: ok-pressed");
+        key(window.as_ref(), arrow);
+        release(window.as_ref(), arrow);
+        assert_eq!(canceled_hits.get(), 1, "{name}: ok-canceled");
+        release(window.as_ref(), Key::Return);
+        assert_eq!(released_hits.get(), 0, "{name}: ok-released");
+    }
 
     println!("FIGMA_HOME_LAYOUT PASS 1920x1080 3840x2160");
 }

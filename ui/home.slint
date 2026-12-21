@@ -53,8 +53,16 @@ component Tile inherits Rectangle {
 component WidgetCard inherits Rectangle {
     in property <length> u;
     in property <string> title;
+    in property <bool> focused: false;
     background: #b4b4b480;
     border-radius: 24 * u;
+    if root.focused: Rectangle {
+        x: -14 * root.u; y: -14 * root.u;
+        width: parent.width + 28 * root.u; height: parent.height + 28 * root.u;
+        border-radius: 38 * root.u; border-width: 8 * root.u;
+        border-color: #FFFFFF;
+        background: transparent;
+    }
     Text {
         width: parent.width; height: parent.height;
         text: root.title; color: #111111; font-size: 28 * root.u;
@@ -73,8 +81,12 @@ export component MainWindow inherits Window {
     in property <int> mode: 0;
     in-out property <bool> side-menu-open: false;
     in-out property <bool> hamburger-focused: false;
+    in-out property <bool> grid-view: false;
+    in-out property <bool> widgets-focused: false;
+    in-out property <int> widget-focused-index: 0;
     // The five-item page always contains the focused catalog entry.
     out property <int> page-start: floor(max(0, root.focused-index) / 5) * 5;
+    out property <int> grid-page-start: floor(max(0, root.focused-index) / 10) * 10;
     out property <int> columns: 5;
     out property <length> u: min(root.width / 1920, root.height / 1080);
     out property <length> canvas-x: (root.width - 1920 * root.u) / 2;
@@ -83,6 +95,8 @@ export component MainWindow inherits Window {
     out property <length> tile-pitch: 372 * root.u;
     out property <length> row-x: root.canvas-x + 46 * root.u;
     out property <length> row-y: root.canvas-y + 835 * root.u;
+    out property <length> grid-row1-y: root.canvas-y + 173 * root.u;
+    out property <length> grid-row-pitch: 252 * root.u;
     out property <length> row-width: 4 * root.tile-pitch + root.tile-width;
     out property <length> row-height: 191 * root.u;
     out property <length> card-x: root.canvas-x + 46 * root.u;
@@ -164,17 +178,26 @@ export component MainWindow inherits Window {
                 if event.text == Key.Escape || event.text == Key.Backspace { root.go-back(); return accept; }
                 return accept;
             }
-            if event.text == Key.LeftArrow { root.move-focus(0); return accept; }
-            if event.text == Key.RightArrow { root.move-focus(1); return accept; }
-            if event.text == Key.UpArrow {
-                root.move-focus(2);
-                if root.hamburger-focused && self.return-owned-by-tile {
-                    self.return-owned-by-tile = false;
-                    self.return-owned-by-menu = true;
-                }
+            if event.text == Key.LeftArrow {
+                self.cancel-tile-return();
+                root.move-focus(0);
                 return accept;
             }
-            if event.text == Key.DownArrow { root.move-focus(3); return accept; }
+            if event.text == Key.RightArrow {
+                self.cancel-tile-return();
+                root.move-focus(1);
+                return accept;
+            }
+            if event.text == Key.UpArrow {
+                self.cancel-tile-return();
+                root.move-focus(2);
+                return accept;
+            }
+            if event.text == Key.DownArrow {
+                self.cancel-tile-return();
+                root.move-focus(3);
+                return accept;
+            }
             if event.text == Key.Return || event.text == " " {
                 if root.hamburger-focused {
                     if !event.repeat && !self.return-owned-by-menu && !self.return-owned-by-tile {
@@ -185,6 +208,9 @@ export component MainWindow inherits Window {
                         root.menu-items = [];
                         root.menu-selected = 0;
                     }
+                    return accept;
+                }
+                if !root.grid-view && root.widgets-focused {
                     return accept;
                 }
                 if !event.repeat && !self.return-owned-by-menu && !self.return-owned-by-tile {
@@ -206,7 +232,7 @@ export component MainWindow inherits Window {
         }
         key-released(event) => {
             if event.text == Key.Return || event.text == " " {
-                if self.return-owned-by-tile && !root.side-menu-open && !root.hamburger-focused && root.menu-items.length == 0 {
+                if self.return-owned-by-tile && !root.side-menu-open && !root.hamburger-focused && !(!root.grid-view && root.widgets-focused) && root.menu-items.length == 0 {
                     root.ok-released();
                 }
                 self.return-owned-by-menu = false;
@@ -224,20 +250,14 @@ export component MainWindow inherits Window {
     Rectangle {
         x: root.hamburger-x; y: root.hamburger-y;
         width: root.hamburger-width; height: root.hamburger-height;
-        border-radius: 30 * root.u; background: #d7d7dacc;
+        border-radius: 30 * root.u;
+        background: root.hamburger-focused ? #ffffff : #d7d7dacc;
         for bar in 3: Rectangle {
             x: (parent.width - 29 * root.u) / 2;
             y: 21 * root.u + bar * 8 * root.u;
             width: 29 * root.u; height: 3 * root.u;
             border-radius: 1.5 * root.u;
             background: #000000;
-        }
-        if root.hamburger-focused: Rectangle {
-            x: -14 * root.u; y: -14 * root.u;
-            width: parent.width + 28 * root.u; height: parent.height + 28 * root.u;
-            border-radius: 44 * root.u; border-width: 8 * root.u;
-            border-color: #FFFFFF;
-            background: transparent;
         }
         TouchArea { clicked => { root.toggle-side-menu(); } }
     }
@@ -273,27 +293,29 @@ export component MainWindow inherits Window {
         }
     }
     for k in 3: WidgetCard {
+        visible: !root.grid-view;
         x: root.card-x + k * root.card-pitch;
         y: k == 0 ? root.card1-y : root.card-y;
         width: root.card-width; height: root.card-height;
         u: root.u;
+        focused: !root.grid-view && !root.hamburger-focused && root.widgets-focused && k == root.widget-focused-index;
         title: k == 0 ? "Widget 1" : k == 1 ? "Widget 2" : "Widget 3";
     }
-    Text {
+    if !root.grid-view: Text {
         x: root.canvas-x + 48 * root.u; y: root.canvas-y + 761 * root.u;
         text: "Application"; color: Theme.text; font-size: 28 * root.u;
     }
     if root.tiles.length == 0: Text {
-        x: root.row-x; y: root.row-y; width: root.row-width;
+        x: root.row-x; y: root.grid-view ? root.grid-row1-y : root.row-y; width: root.row-width;
         text: "No apps available"; color: Theme.text-dim; font-size: 28 * root.u;
     }
     for tile[i] in root.tiles: Tile {
-        visible: i >= root.page-start && i < root.page-start + 5;
-        x: root.row-x + (i - root.page-start) * root.tile-pitch;
-        y: root.row-y;
+        visible: root.grid-view ? (i >= root.grid-page-start && i < root.grid-page-start + 10) : (i >= root.page-start && i < root.page-start + 5);
+        x: root.grid-view ? (root.row-x + mod(i - root.grid-page-start, 5) * root.tile-pitch) : (root.row-x + (i - root.page-start) * root.tile-pitch);
+        y: root.grid-view ? (root.grid-row1-y + floor((i - root.grid-page-start) / 5) * root.grid-row-pitch) : root.row-y;
         width: root.tile-width; height: root.row-height;
         data: tile; u: root.u;
-        focused: !root.hamburger-focused && i == root.focused-index;
+        focused: !root.hamburger-focused && (root.grid-view || !root.widgets-focused) && i == root.focused-index;
         pressed: root.pressed;
         hovered => { root.tile-hovered(i); }
         clicked => { root.tile-clicked(i); }
@@ -307,8 +329,8 @@ export component MainWindow inherits Window {
         Text { x: 20 * root.u; height: parent.height; text: root.toast; color: Theme.accent; vertical-alignment: center; }
     }
     if root.menu-items.length > 0 && !root.side-menu-open: Rectangle {
-        x: root.row-x + mod(root.focused-index, 5) * root.tile-pitch;
-        y: root.row-y - 230 * root.u;
+        x: root.grid-view ? (root.row-x + mod(root.focused-index - root.grid-page-start, 5) * root.tile-pitch) : (root.row-x + mod(root.focused-index, 5) * root.tile-pitch);
+        y: root.grid-view ? (root.grid-row1-y + floor((root.focused-index - root.grid-page-start) / 5) * root.grid-row-pitch + root.row-height + 20 * root.u) : (root.row-y - 230 * root.u);
         width: 250 * root.u; height: 224 * root.u;
         background: Theme.surface; border-radius: 12 * root.u;
         for item[index] in root.menu-items: Rectangle {

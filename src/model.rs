@@ -44,7 +44,9 @@ pub fn valid_id(id: &str) -> bool {
         && !id.contains("..")
 }
 
-pub const TILE_PALETTE: [&str; 5] = ["#7fbbe8", "#e88f7f", "#c07dd6", "#e96464", "#969696"];
+pub const TILE_PALETTE: [&str; 7] = [
+    "#7fbbe8", "#e88f7f", "#c07dd6", "#e96464", "#969696", "#9fe87f", "#e1e87f",
+];
 
 /// Only dispatcher-supplied entries become installed-app tiles. Never resolve icon paths.
 pub fn catalog_tiles(apps: &serde_json::Value) -> Result<Vec<Tile>, String> {
