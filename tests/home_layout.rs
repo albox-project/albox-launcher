@@ -1583,7 +1583,236 @@ fn assert_figma_apps_grid(
         assert!(rx.try_recv().is_err());
     }
 
-    // 12-tile (>10) Grid pagination.
+    // Scrollable 5xN grid (17 tiles = 4 rows, 3 visible rows at 1080p).
+    let tiles_17: Vec<_> = (0..17)
+        .map(|i| {
+            serde_json::json!({
+                "id": format!("com.albox.app.{:02}", i),
+                "name": format!("App {}", (b'A' + i) as char)
+            })
+        })
+        .collect();
+    handles.apply(
+        ui,
+        Update::Snapshot {
+            tiles: catalog_tiles(&serde_json::Value::Array(tiles_17)).unwrap(),
+            running: HashSet::new(),
+        },
+    );
+    assert_eq!(ui.get_grid_visible_rows(), 3);
+    assert_eq!(ui.get_grid_scroll_row(), 0);
+    // Right/Left wrap across the full 17-tile catalog and scroll to keep focus visible.
+    handles.state.set(0);
+    handles.grid_last_focus.set(0);
+    ui.set_focused_index(0);
+    ui.set_grid_scroll_row(0);
+    key(window, Key::LeftArrow);
+    release(window, Key::LeftArrow);
+    assert_eq!(ui.get_focused_index(), 16);
+    assert_eq!(ui.get_grid_scroll_row(), 1);
+    key(window, Key::RightArrow);
+    release(window, Key::RightArrow);
+    assert_eq!(ui.get_focused_index(), 0);
+    assert_eq!(ui.get_grid_scroll_row(), 0);
+    // Down from row 0 -> 1 -> 2 keeps scroll at 0; row 2 -> 3 scrolls to 1.
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert_eq!(ui.get_focused_index(), 5);
+    assert_eq!(ui.get_grid_scroll_row(), 0);
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert_eq!(ui.get_focused_index(), 10);
+    assert_eq!(ui.get_grid_scroll_row(), 0);
+    // Up from row 2 moves to row 1 and does NOT focus hamburger.
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
+    assert_eq!(ui.get_focused_index(), 5);
+    assert!(!ui.get_hamburger_focused());
+    // Move back to row 2, then Down to row 3 -> scroll 1.
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert_eq!(ui.get_focused_index(), 10);
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert_eq!(ui.get_focused_index(), 15);
+    assert_eq!(ui.get_grid_scroll_row(), 1);
+    // Render scrolled grid: tile 15 occupies bottom visible slot (y=677..868) with white focus ring.
+    window.draw_if_needed(|renderer| {
+        renderer.render(&mut ctx_pixels, 1920);
+    });
+    let ring_bottom_15 = 173.0 + 2.0 * 252.0 + 191.0 + 14.0;
+    let ring_px_15 = sample(&ctx_pixels, 1920, 216.0, ring_bottom_15 - 3.0);
+    assert!(
+        near8(ring_px_15, (255, 255, 255)),
+        "scrolled grid row 3 (tile 15): bottom ring not white: {ring_px_15:?}"
+    );
+    // Context menu on visible row 2 (index 15 at scroll_row=1) renders above the tile within 0..1080.
+    ui.invoke_tile_context_menu(15);
+    assert_eq!(ui.get_menu_items().row_count(), 4);
+    window.draw_if_needed(|renderer| {
+        renderer.render(&mut ctx_pixels, 1920);
+    });
+    let popup_top_15 = 173.0 + 2.0 * 252.0 - 244.0;
+    assert!(popup_top_15 >= 0.0);
+    let start_px_15 = sample(&ctx_pixels, 1920, 216.0, popup_top_15 + 28.0);
+    assert!(
+        near8(start_px_15, (245, 165, 36)),
+        "scrolled grid ctx row 3: Start item not accent above tile: {start_px_15:?}"
+    );
+    key(window, Key::Escape);
+    release(window, Key::Escape);
+    assert_eq!(ui.get_menu_items().row_count(), 0);
+    assert!(ui.get_grid_view());
+    // Down on row 3 clamps; partial last row empty column (index 12 -> 17 >= count) clamps in place.
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert_eq!(ui.get_focused_index(), 15);
+    handles.state.set(12);
+    handles.grid_last_focus.set(12);
+    ui.set_focused_index(12);
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert_eq!(ui.get_focused_index(), 12);
+    // on_tile_scrolled downward moves beyond row 1 and keeps focus visible.
+    handles.state.set(5);
+    handles.grid_last_focus.set(5);
+    ui.set_focused_index(5);
+    ui.set_grid_scroll_row(0);
+    ui.invoke_tile_scrolled(120.0);
+    assert_eq!(ui.get_focused_index(), 10);
+    ui.invoke_tile_scrolled(120.0);
+    assert_eq!(ui.get_focused_index(), 15);
+    assert_eq!(ui.get_grid_scroll_row(), 1);
+    // Up from row 3 -> 2 -> 1 -> 0 returns scroll to 0, then Up focuses hamburger (staying in Grid).
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
+    assert_eq!(ui.get_focused_index(), 10);
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
+    assert_eq!(ui.get_focused_index(), 5);
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
+    assert_eq!(ui.get_focused_index(), 0);
+    assert_eq!(ui.get_grid_scroll_row(), 0);
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
+    assert!(ui.get_hamburger_focused());
+    assert!(ui.get_grid_view());
+    // Key::Home while hamburger focused in Grid exits Grid and clears hamburger focus.
+    key(window, Key::Home);
+    release(window, Key::Home);
+    assert!(!ui.get_grid_view());
+    assert!(!ui.get_hamburger_focused());
+    // Return to Grid at index 16 (scroll_row 1), leave via Key::Home, re-enter via Down from Home Apps.
+    ui.invoke_side_menu_clicked(1);
+    handles.state.set(16);
+    handles.grid_last_focus.set(16);
+    ui.set_focused_index(16);
+    handles.sync_grid_scroll(ui, 16, 17);
+    assert_eq!(ui.get_grid_scroll_row(), 1);
+    key(window, Key::Home);
+    release(window, Key::Home);
+    assert!(!ui.get_grid_view());
+    // Home shows the "Application" label again.
+    window.draw_if_needed(|renderer| {
+        renderer.render(&mut ctx_pixels, 1920);
+    });
+    let app_label_home = (46..260).any(|x| (755..810).any(|y| {
+        let p = sample(&ctx_pixels, 1920, x as f32, y as f32);
+        p.0 > 200 && p.1 > 200 && p.2 > 200
+    }));
+    assert!(app_label_home, "Home must show Application label");
+    // Key::Home on Home closes open side menu and clears hamburger focus (idempotent).
+    ui.set_side_menu_open(true);
+    ui.set_hamburger_focused(true);
+    key(window, Key::Home);
+    release(window, Key::Home);
+    assert!(!ui.get_side_menu_open());
+    assert!(!ui.get_hamburger_focused());
+    assert!(!ui.get_grid_view());
+    // Hold-cancel on Key::Home: Return down -> 200ms -> Home -> Return up + HOLD_MS neither launches nor opens menu.
+    key(window, Key::Return);
+    advance_ms(200);
+    key(window, Key::Home);
+    release(window, Key::Return);
+    release(window, Key::Home);
+    advance_ms(controller::HOLD_MS);
+    assert_eq!(ui.get_menu_items().row_count(), 0);
+    assert!(rx.try_recv().is_err());
+    // Down from Home Apps enters Grid, hides Widgets & Application label, and restores index 16 & scroll_row 1.
+    handles.home_apps_last_focus.set(2);
+    handles.state.set(2);
+    ui.set_focused_index(2);
+    ui.set_widgets_focused(false);
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert!(ui.get_grid_view());
+    assert!(!ui.get_widgets_focused());
+    assert_eq!(ui.get_focused_index(), 16);
+    assert_eq!(ui.get_grid_scroll_row(), 1);
+    window.draw_if_needed(|renderer| {
+        renderer.render(&mut ctx_pixels, 1920);
+    });
+    let app_label_grid = (46..260).any(|x| (755..810).any(|y| {
+        let p = sample(&ctx_pixels, 1920, x as f32, y as f32);
+        p.0 > 200 && p.1 > 200 && p.2 > 200
+    }));
+    assert!(!app_label_grid, "Grid must hide Application label");
+    // Key::Home while side menu is open in Grid closes menu and returns to Home.
+    ui.set_side_menu_open(true);
+    key(window, Key::Home);
+    release(window, Key::Home);
+    assert!(!ui.get_side_menu_open());
+    assert!(!ui.get_grid_view());
+    // Key::Home while context menu is open in Grid closes menu and returns to Home.
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert!(ui.get_grid_view());
+    ui.invoke_tile_context_menu(16);
+    assert_eq!(ui.get_menu_items().row_count(), 4);
+    key(window, Key::Home);
+    release(window, Key::Home);
+    assert_eq!(ui.get_menu_items().row_count(), 0);
+    assert!(!ui.get_grid_view());
+    // Shrinking snapshot from 17 -> 7 clamps grid_scroll_row to 0.
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert!(ui.get_grid_view());
+    assert_eq!(ui.get_grid_scroll_row(), 1);
+    let tiles_7: Vec<_> = (0..7)
+        .map(|i| {
+            serde_json::json!({
+                "id": format!("com.albox.app.{:02}", i),
+                "name": format!("App {}", (b'A' + i) as char)
+            })
+        })
+        .collect();
+    handles.apply(
+        ui,
+        Update::Snapshot {
+            tiles: catalog_tiles(&serde_json::Value::Array(tiles_7)).unwrap(),
+            running: HashSet::new(),
+        },
+    );
+    assert_eq!(ui.get_grid_scroll_row(), 0);
+    // Empty catalog Down from Home Apps opens Grid with scroll 0, Home returns.
+    handles.apply(
+        ui,
+        Update::Snapshot {
+            tiles: vec![],
+            running: HashSet::new(),
+        },
+    );
+    ui.set_grid_view(false);
+    ui.set_widgets_focused(false);
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert!(ui.get_grid_view());
+    assert_eq!(ui.get_grid_scroll_row(), 0);
+    key(window, Key::Home);
+    release(window, Key::Home);
+    assert!(!ui.get_grid_view());
+    // Restore 12-tile catalog for per-section focus memory assertions below.
     let tiles_12: Vec<_> = (0..12)
         .map(|i| {
             serde_json::json!({
@@ -1599,36 +1828,8 @@ fn assert_figma_apps_grid(
             running: HashSet::new(),
         },
     );
-    handles.state.set(9);
-    ui.set_focused_index(9);
-    key(window, Key::RightArrow);
-    release(window, Key::RightArrow);
-    assert_eq!(ui.get_focused_index(), 10);
-    assert_eq!(ui.get_grid_page_start(), 10);
-    key(window, Key::LeftArrow);
-    release(window, Key::LeftArrow);
-    assert_eq!(ui.get_focused_index(), 9);
-    assert_eq!(ui.get_grid_page_start(), 0);
-    handles.state.set(11);
-    ui.set_focused_index(11);
-    key(window, Key::RightArrow);
-    release(window, Key::RightArrow);
-    assert_eq!(ui.get_focused_index(), 0);
-    key(window, Key::LeftArrow);
-    release(window, Key::LeftArrow);
-    assert_eq!(ui.get_focused_index(), 11);
-    handles.state.set(10);
-    ui.set_focused_index(10);
-    key(window, Key::DownArrow);
-    release(window, Key::DownArrow);
-    assert_eq!(ui.get_focused_index(), 10); // clamps
-    key(window, Key::UpArrow);
-    release(window, Key::UpArrow);
-    assert!(ui.get_hamburger_focused());
-    key(window, Key::DownArrow);
-    release(window, Key::DownArrow);
-    assert!(!ui.get_hamburger_focused());
-    assert_eq!(ui.get_focused_index(), 10);
+    ui.invoke_side_menu_clicked(1);
+    assert!(ui.get_grid_view());
 
     // Per-section focus memory + snapshot remapping.
     ui.invoke_side_menu_clicked(0); // Home

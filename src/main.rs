@@ -32,27 +32,25 @@ fn page_focus(index: usize, count: usize, direction: Direction) -> usize {
     }
 }
 
-// Ten visible tiles per page (5 columns x 2 rows). Left/Right wrap linearly
-// across the catalog; Up/Down move vertically within the visible 10-tile page.
+// Scrollable 5xN grid. Left/Right wrap linearly across the catalog;
+// Up/Down move vertically between rows, clamping at the edges.
 fn grid_focus(index: usize, count: usize, direction: Direction) -> usize {
     if count == 0 {
         return 0;
     }
     let index = index.min(count - 1);
-    let page_start = (index / 10) * 10;
-    let local = index - page_start;
     match direction {
         Direction::Left => (index + count - 1) % count,
         Direction::Right => (index + 1) % count,
         Direction::Up => {
-            if local >= 5 {
+            if index >= 5 {
                 index - 5
             } else {
                 index
             }
         }
         Direction::Down => {
-            if local < 5 && index + 5 < count {
+            if index + 5 < count {
                 index + 5
             } else {
                 index
@@ -126,6 +124,48 @@ impl LauncherHandles {
         window.set_widget_focused_index(self.widget_last_focus.get() as i32);
         window.set_widgets_focused(self.home_section.get() == HomeSection::Widgets);
     }
+    pub fn sync_grid_scroll(&self, window: &MainWindow, index: usize, count: usize) {
+        let visible = window.get_grid_visible_rows().max(1) as usize;
+        let total_rows = count.div_ceil(5);
+        let max_scroll = total_rows.saturating_sub(visible);
+        let row = if count == 0 {
+            0
+        } else {
+            index.min(count - 1) / 5
+        };
+        let mut scroll = (window.get_grid_scroll_row().max(0) as usize).min(max_scroll);
+        if row < scroll {
+            scroll = row;
+        } else if row >= scroll + visible {
+            scroll = row + 1 - visible;
+        }
+        window.set_grid_scroll_row(scroll as i32);
+    }
+    pub fn enter_grid(&self, window: &MainWindow) {
+        if !window.get_grid_view() {
+            if window.get_widgets_focused() {
+                self.home_section.set(HomeSection::Widgets);
+            } else {
+                self.home_section.set(HomeSection::Apps);
+                self.home_apps_last_focus.set(self.state.get());
+            }
+        }
+        window.set_grid_view(true);
+        window.set_hamburger_focused(false);
+        window.set_widgets_focused(false);
+        let count = self.tiles.borrow().len();
+        let next = self.grid_last_focus.get().min(count.saturating_sub(1));
+        self.state.set(next);
+        window.set_focused_index(next as i32);
+        self.sync_grid_scroll(window, next, count);
+    }
+    pub fn exit_grid_to_home(&self, window: &MainWindow) {
+        if window.get_grid_view() {
+            self.grid_last_focus.set(self.state.get());
+            window.set_grid_view(false);
+        }
+        self.restore_home_focus(window);
+    }
     pub fn apply(&self, window: &MainWindow, update: Update) {
         match update {
             Update::Snapshot { tiles, running } => {
@@ -165,6 +205,7 @@ impl LauncherHandles {
                 };
                 self.state.set(active);
                 window.set_focused_index(active as i32);
+                self.sync_grid_scroll(window, next_grid, self.tiles.borrow().len());
                 self.cancel_hold(window);
                 window.set_mode(MODE_BROWSE);
                 window.set_menu_items(menu_model(&[]));
@@ -285,6 +326,7 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                             w.set_widgets_focused(false);
                             h.state.set(next);
                             w.set_focused_index(next as i32);
+                            h.sync_grid_scroll(&w, next, count);
                         }
                         FocusSection::HomeWidgets => {
                             h.home_section.set(HomeSection::Widgets);
@@ -304,7 +346,7 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
             }
             if w.get_grid_view() {
                 let current = h.state.get().min(count.saturating_sub(1));
-                if direction == Direction::Up && (count == 0 || (current % 10) < 5) {
+                if direction == Direction::Up && (count == 0 || current < 5) {
                     h.pre_hamburger.set(FocusSection::Grid);
                     h.grid_last_focus.set(current);
                     w.set_hamburger_focused(true);
@@ -314,6 +356,7 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                 h.state.set(next);
                 h.grid_last_focus.set(next);
                 w.set_focused_index(next as i32);
+                h.sync_grid_scroll(&w, next, count);
                 if smoke_mode() {
                     if let Some(tile) = h.tiles.borrow().get(next) {
                         println!("LAUNCHER_TILE_SELECTED id={}", tile.id);
@@ -355,7 +398,7 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                     w.set_widgets_focused(true);
                     w.set_widget_focused_index(h.widget_last_focus.get() as i32);
                 }
-                Direction::Down => {}
+                Direction::Down => h.enter_grid(&w),
                 Direction::Left | Direction::Right => {
                     let next = page_focus(h.state.get(), count, direction);
                     h.state.set(next);
@@ -446,6 +489,7 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                 h.state.set(index);
                 if w.get_grid_view() {
                     h.grid_last_focus.set(index);
+                    h.sync_grid_scroll(&w, index, h.tiles.borrow().len());
                 } else {
                     h.home_section.set(HomeSection::Apps);
                     h.home_apps_last_focus.set(index);
@@ -504,6 +548,7 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                 h.state.set(next);
                 if w.get_grid_view() {
                     h.grid_last_focus.set(next);
+                    h.sync_grid_scroll(&w, next, count);
                 } else {
                     h.home_section.set(HomeSection::Apps);
                     h.home_apps_last_focus.set(next);
@@ -527,6 +572,7 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                 h.state.set(index);
                 if w.get_grid_view() {
                     h.grid_last_focus.set(index);
+                    h.sync_grid_scroll(&w, index, h.tiles.borrow().len());
                 } else {
                     h.home_section.set(HomeSection::Apps);
                     h.home_apps_last_focus.set(index);
@@ -592,10 +638,22 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                 } else if w.get_menu_items().row_count() > 0 {
                     w.set_menu_items(menu_model(&[]));
                 } else if w.get_grid_view() {
-                    h.grid_last_focus.set(h.state.get());
-                    w.set_grid_view(false);
-                    h.restore_home_focus(&w);
+                    h.exit_grid_to_home(&w);
                 }
+            }
+        });
+    }
+    {
+        let h = handles.clone();
+        let weak = window.as_weak();
+        window.on_go_home(move || {
+            if let Some(w) = weak.upgrade() {
+                h.cancel_hold(&w);
+                w.set_mode(MODE_BROWSE);
+                w.set_side_menu_open(false);
+                w.set_menu_items(menu_model(&[]));
+                w.set_hamburger_focused(false);
+                h.exit_grid_to_home(&w);
             }
         });
     }
@@ -629,31 +687,11 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                 w.set_side_menu_open(false);
                 match index {
                     0 => {
-                        if w.get_grid_view() {
-                            h.grid_last_focus.set(h.state.get());
-                        }
-                        w.set_grid_view(false);
                         w.set_hamburger_focused(false);
-                        h.restore_home_focus(&w);
+                        h.exit_grid_to_home(&w);
                     }
                     1 => {
-                        if !w.get_grid_view() {
-                            if w.get_widgets_focused() {
-                                h.home_section.set(HomeSection::Widgets);
-                            } else {
-                                h.home_section.set(HomeSection::Apps);
-                                h.home_apps_last_focus.set(h.state.get());
-                            }
-                        }
-                        w.set_grid_view(true);
-                        w.set_hamburger_focused(false);
-                        w.set_widgets_focused(false);
-                        let next = h
-                            .grid_last_focus
-                            .get()
-                            .min(h.tiles.borrow().len().saturating_sub(1));
-                        h.state.set(next);
-                        w.set_focused_index(next as i32);
+                        h.enter_grid(&w);
                     }
                     _ => {}
                 }

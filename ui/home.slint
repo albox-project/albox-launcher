@@ -86,7 +86,8 @@ export component MainWindow inherits Window {
     in-out property <int> widget-focused-index: 0;
     // The five-item page always contains the focused catalog entry.
     out property <int> page-start: floor(max(0, root.focused-index) / 5) * 5;
-    out property <int> grid-page-start: floor(max(0, root.focused-index) / 10) * 10;
+    in-out property <int> grid-scroll-row: 0;
+    out property <int> grid-visible-rows: 3;
     out property <int> columns: 5;
     out property <length> u: min(root.width / 1920, root.height / 1080);
     out property <length> canvas-x: (root.width - 1920 * root.u) / 2;
@@ -118,7 +119,7 @@ export component MainWindow inherits Window {
     out property <length> menu-width: 520 * root.u;
     out property <length> menu-height: 1080 * root.u;
 
-    callback move-focus(int); callback activate(); callback go-back();
+    callback move-focus(int); callback activate(); callback go-back(); callback go-home();
     callback tile-hovered(int); callback tile-clicked(int); callback tile-scrolled(length);
     callback tile-context-menu(int); callback ok-pressed(); callback ok-released(); callback ok-canceled();
     callback menu-clicked(int); callback menu-hovered(int);
@@ -148,6 +149,13 @@ export component MainWindow inherits Window {
         key-pressed(event) => {
             if event.text == "m" || event.text == "M" || event.text == Key.Menu {
                 if !event.repeat { root.toggle-side-menu(); }
+                return accept;
+            }
+            if event.text == Key.Home {
+                if !event.repeat {
+                    self.cancel-tile-return();
+                    root.go-home();
+                }
                 return accept;
             }
             if root.side-menu-open {
@@ -310,9 +318,9 @@ export component MainWindow inherits Window {
         text: "No apps available"; color: Theme.text-dim; font-size: 28 * root.u;
     }
     for tile[i] in root.tiles: Tile {
-        visible: root.grid-view ? (i >= root.grid-page-start && i < root.grid-page-start + 10) : (i >= root.page-start && i < root.page-start + 5);
-        x: root.grid-view ? (root.row-x + mod(i - root.grid-page-start, 5) * root.tile-pitch) : (root.row-x + (i - root.page-start) * root.tile-pitch);
-        y: root.grid-view ? (root.grid-row1-y + floor((i - root.grid-page-start) / 5) * root.grid-row-pitch) : root.row-y;
+        visible: root.grid-view ? (floor(i / 5) >= root.grid-scroll-row && floor(i / 5) < root.grid-scroll-row + root.grid-visible-rows) : (i >= root.page-start && i < root.page-start + 5);
+        x: root.grid-view ? (root.row-x + mod(i, 5) * root.tile-pitch) : (root.row-x + (i - root.page-start) * root.tile-pitch);
+        y: root.grid-view ? (root.grid-row1-y + (floor(i / 5) - root.grid-scroll-row) * root.grid-row-pitch) : root.row-y;
         width: root.tile-width; height: root.row-height;
         data: tile; u: root.u;
         focused: !root.hamburger-focused && (root.grid-view || !root.widgets-focused) && i == root.focused-index;
@@ -329,8 +337,8 @@ export component MainWindow inherits Window {
         Text { x: 20 * root.u; height: parent.height; text: root.toast; color: Theme.accent; vertical-alignment: center; }
     }
     if root.menu-items.length > 0 && !root.side-menu-open: Rectangle {
-        x: root.grid-view ? (root.row-x + mod(root.focused-index - root.grid-page-start, 5) * root.tile-pitch) : (root.row-x + mod(root.focused-index, 5) * root.tile-pitch);
-        y: root.grid-view ? (root.grid-row1-y + floor((root.focused-index - root.grid-page-start) / 5) * root.grid-row-pitch + root.row-height + 20 * root.u) : (root.row-y - 230 * root.u);
+        x: root.grid-view ? (root.row-x + mod(root.focused-index, 5) * root.tile-pitch) : (root.row-x + mod(root.focused-index, 5) * root.tile-pitch);
+        y: root.grid-view ? ((floor(root.focused-index / 5) - root.grid-scroll-row) < 2 ? (root.grid-row1-y + (floor(root.focused-index / 5) - root.grid-scroll-row) * root.grid-row-pitch + root.row-height + 20 * root.u) : (root.grid-row1-y + (floor(root.focused-index / 5) - root.grid-scroll-row) * root.grid-row-pitch - 244 * root.u)) : (root.row-y - 230 * root.u);
         width: 250 * root.u; height: 224 * root.u;
         background: Theme.surface; border-radius: 12 * root.u;
         for item[index] in root.menu-items: Rectangle {
