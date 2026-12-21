@@ -57,12 +57,20 @@ pub struct LauncherHandles {
     pub views: Rc<slint::VecModel<TileView>>,
     pub state: Rc<Cell<usize>>,
     pub hold_timer: Rc<slint::Timer>,
+    pub held: Rc<Cell<bool>>,
+    pub hold_fired: Rc<Cell<bool>>,
     pub toast_timer: Rc<slint::Timer>,
     pub clock_timer: Rc<slint::Timer>,
     pub running: Rc<RefCell<HashSet<String>>>,
     pub available: Rc<Cell<bool>>,
 }
 impl LauncherHandles {
+    pub fn cancel_hold(&self, window: &MainWindow) {
+        self.held.set(false);
+        self.hold_fired.set(false);
+        self.hold_timer.stop();
+        window.set_pressed(false);
+    }
     pub fn apply(&self, window: &MainWindow, update: Update) {
         match update {
             Update::Snapshot { tiles, running } => {
@@ -90,9 +98,11 @@ impl LauncherHandles {
                     });
                 self.state.set(next);
                 window.set_focused_index(next as i32);
+                self.cancel_hold(window);
                 window.set_mode(MODE_BROWSE);
                 window.set_menu_items(menu_model(&[]));
                 window.set_side_menu_open(false);
+                window.set_hamburger_focused(false);
             }
             Update::Running(running) => *self.running.borrow_mut() = running,
             Update::Unavailable => {
@@ -147,6 +157,8 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
         views: Rc::new(slint::VecModel::default()),
         state: Rc::new(Cell::new(0)),
         hold_timer: Rc::new(slint::Timer::default()),
+        held: Rc::new(Cell::new(false)),
+        hold_fired: Rc::new(Cell::new(false)),
         toast_timer: Rc::new(slint::Timer::default()),
         clock_timer: Rc::new(slint::Timer::default()),
         running: Rc::new(RefCell::new(HashSet::new())),
@@ -174,8 +186,8 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
             }
         },
     );
-    let held = Rc::new(Cell::new(false));
-    let hold_fired = Rc::new(Cell::new(false));
+    let held = handles.held.clone();
+    let hold_fired = handles.hold_fired.clone();
     {
         let h = handles.clone();
         let weak = window.as_weak();
@@ -189,6 +201,17 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                 2 => Direction::Up,
                 _ => Direction::Down,
             };
+            if w.get_hamburger_focused() {
+                if direction == Direction::Down {
+                    w.set_hamburger_focused(false);
+                }
+                return;
+            }
+            if direction == Direction::Up && (h.tiles.borrow().is_empty() || h.state.get() < 5) {
+                h.cancel_hold(&w);
+                w.set_hamburger_focused(true);
+                return;
+            }
             let next = page_focus(h.state.get(), h.tiles.borrow().len(), direction);
             h.state.set(next);
             w.set_focused_index(next as i32);
@@ -244,9 +267,19 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
         let h = handles.clone();
         let a = activate.clone();
         window.on_ok_released(move || {
-            held.set(false);
-            if !fired.replace(false) {
+            let was_held = held.replace(false);
+            let was_fired = fired.replace(false);
+            if was_held && !was_fired {
                 a(h.state.get());
+            }
+        });
+    }
+    {
+        let h = handles.clone();
+        let weak = window.as_weak();
+        window.on_ok_canceled(move || {
+            if let Some(w) = weak.upgrade() {
+                h.cancel_hold(&w);
             }
         });
     }
@@ -258,6 +291,7 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                 if w.get_side_menu_open() {
                     return;
                 }
+                w.set_hamburger_focused(false);
                 let index = index.max(0) as usize;
                 h.state.set(index);
                 w.set_focused_index(index as i32);
@@ -274,6 +308,7 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                 if w.get_side_menu_open() || w.get_menu_items().row_count() > 0 {
                     return;
                 }
+                w.set_hamburger_focused(false);
             } else {
                 return;
             }
@@ -286,6 +321,7 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
         let weak = window.as_weak();
         window.on_tile_scrolled(move |delta| {
             if let Some(w) = weak.upgrade() {
+                w.set_hamburger_focused(false);
                 let direction = if delta > 0.0 {
                     Direction::Down
                 } else {
@@ -305,6 +341,7 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                 if w.get_side_menu_open() {
                     return;
                 }
+                w.set_hamburger_focused(false);
                 h.state.set(index.max(0) as usize);
                 w.set_focused_index(h.state.get() as i32);
                 w.set_side_menu_open(false);
@@ -356,9 +393,11 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
         });
     }
     {
+        let h = handles.clone();
         let weak = window.as_weak();
         window.on_go_back(move || {
             if let Some(w) = weak.upgrade() {
+                h.cancel_hold(&w);
                 w.set_mode(MODE_BROWSE);
                 w.set_menu_items(menu_model(&[]));
                 w.set_side_menu_open(false);

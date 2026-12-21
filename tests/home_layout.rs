@@ -613,6 +613,13 @@ fn assert_production_catalog_flow(
     );
 
     // Empty snapshot renders cleanly.
+    let press_repeat = |k: Key| {
+        window.dispatch_event(WindowEvent::KeyPressRepeated { text: k.into() });
+    };
+    let advance_ms = |delta: u64| {
+        FAKE_TIME_MS.fetch_add(delta, Ordering::SeqCst);
+        slint::platform::update_timers_and_animations();
+    };
     handles.apply(
         ui,
         Update::Snapshot {
@@ -626,6 +633,22 @@ fn assert_production_catalog_flow(
     window.draw_if_needed(|renderer| {
         renderer.render(&mut pixels, 1920);
     });
+
+    // Empty catalog: Up focuses hamburger, Return opens drawer, Key::Menu closes, Down clears.
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
+    assert!(ui.get_hamburger_focused());
+    key(window, Key::Return);
+    release(window, Key::Return);
+    assert!(ui.get_side_menu_open());
+    assert_eq!(ui.get_menu_selected(), 0);
+    assert!(rx.try_recv().is_err());
+    key(window, Key::Menu);
+    release(window, Key::Menu);
+    assert!(!ui.get_side_menu_open());
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert!(!ui.get_hamburger_focused());
 
     // 5-entry catalog with ID order reversed from name order.
     let tiles = catalog_tiles(&serde_json::json!([
@@ -667,7 +690,128 @@ fn assert_production_catalog_flow(
         .collect();
     assert_eq!(items, ["Start", "Activate", "Stop", "Status"]);
     key(window, Key::Escape);
+    release(window, Key::Escape);
     assert_eq!(ui.get_menu_items().row_count(), 0);
+
+    // 5-tile catalog (focused index 1): Up focuses hamburger, render focus ring check.
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
+    assert!(ui.get_hamburger_focused());
+    assert_eq!(ui.get_focused_index(), 1);
+    window.draw_if_needed(|renderer| {
+        renderer.render(&mut pixels, 1920);
+    });
+    let ring_px = sample(&pixels, 1920, 76.0, 33.0);
+    let gap_px = sample(&pixels, 1920, 76.0, 40.0);
+    let tile1_ring_px = sample(&pixels, 1920, 588.0, 824.0);
+    assert!(
+        near8(ring_px, (255, 255, 255)),
+        "hamburger focus ring pixel not white: {ring_px:?}"
+    );
+    assert!(
+        !near8(gap_px, (255, 255, 255)),
+        "hamburger focus gap pixel should not be white: {gap_px:?}"
+    );
+    assert!(
+        !near8(tile1_ring_px, (255, 255, 255)),
+        "tile 1 ring pixel should not be white while hamburger is focused: {tile1_ring_px:?}"
+    );
+
+    // While hamburger focused: Left/Right/Up are no-ops; Down clears focus preserving index 1.
+    for dir in [Key::LeftArrow, Key::RightArrow, Key::UpArrow] {
+        key(window, dir);
+        release(window, dir);
+        assert!(ui.get_hamburger_focused());
+        assert_eq!(ui.get_focused_index(), 1);
+    }
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert!(!ui.get_hamburger_focused());
+    assert_eq!(ui.get_focused_index(), 1);
+
+    // Up from tile 1 -> Return press opens drawer, repeat & release keep it open, Key::Menu closes, Escape clears.
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
+    assert!(ui.get_hamburger_focused());
+    key(window, Key::Return);
+    assert!(ui.get_side_menu_open());
+    assert_eq!(ui.get_menu_selected(), 0);
+    assert!(rx.try_recv().is_err());
+    press_repeat(Key::Return);
+    assert!(ui.get_side_menu_open());
+    assert!(rx.try_recv().is_err());
+    release(window, Key::Return);
+    assert!(ui.get_side_menu_open());
+    key(window, Key::Menu);
+    release(window, Key::Menu);
+    assert!(!ui.get_side_menu_open());
+    assert!(ui.get_hamburger_focused());
+    key(window, Key::Escape);
+    release(window, Key::Escape);
+    assert!(!ui.get_hamburger_focused());
+
+    // Key::Menu clears a populated context menu and resets nonzero menu_selected.
+    ui.invoke_tile_context_menu(1);
+    assert_eq!(ui.get_menu_items().row_count(), 4);
+    ui.set_menu_selected(2);
+    key(window, Key::Menu);
+    assert!(ui.get_side_menu_open());
+    assert_eq!(ui.get_menu_selected(), 0);
+    assert_eq!(ui.get_menu_items().row_count(), 0);
+    press_repeat(Key::Menu);
+    assert!(ui.get_side_menu_open());
+    release(window, Key::Menu);
+    assert!(ui.get_side_menu_open());
+    key(window, Key::Menu);
+    assert!(!ui.get_side_menu_open());
+    press_repeat(Key::Menu);
+    assert!(!ui.get_side_menu_open());
+    release(window, Key::Menu);
+    assert!(!ui.get_side_menu_open());
+
+    // Isolated Key::Return repeat with no prior owner must be ignored in all four states.
+    // (a) Side menu open: repeat must not activate/close drawer.
+    key(window, Key::Menu);
+    release(window, Key::Menu);
+    assert!(ui.get_side_menu_open());
+    press_repeat(Key::Return);
+    assert!(ui.get_side_menu_open());
+    assert!(rx.try_recv().is_err());
+    release(window, Key::Return);
+    key(window, Key::Menu);
+    release(window, Key::Menu);
+    assert!(!ui.get_side_menu_open());
+
+    // (b) Context menu open: repeat must not invoke/close menu.
+    ui.invoke_tile_context_menu(1);
+    assert_eq!(ui.get_menu_items().row_count(), 4);
+    press_repeat(Key::Return);
+    assert_eq!(ui.get_menu_items().row_count(), 4);
+    assert!(rx.try_recv().is_err());
+    release(window, Key::Return);
+    key(window, Key::Escape);
+    release(window, Key::Escape);
+    assert_eq!(ui.get_menu_items().row_count(), 0);
+
+    // (c) Hamburger focused: repeat must not open drawer.
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
+    assert!(ui.get_hamburger_focused());
+    press_repeat(Key::Return);
+    assert!(!ui.get_side_menu_open());
+    assert!(rx.try_recv().is_err());
+    release(window, Key::Return);
+    key(window, Key::DownArrow);
+    release(window, Key::DownArrow);
+    assert!(!ui.get_hamburger_focused());
+
+    // (d) Tile focused: repeat must not start hold or launch on release.
+    press_repeat(Key::Return);
+    assert!(!ui.get_pressed());
+    advance_ms(controller::HOLD_MS + 50);
+    assert_eq!(ui.get_menu_items().row_count(), 0);
+    release(window, Key::Return);
+    assert!(rx.try_recv().is_err());
 
     // Real hamburger click opens side menu; tile click on populated tile 4 must not leak.
     click(
@@ -688,6 +832,184 @@ fn assert_production_catalog_flow(
     // Close button (×) at canvas (430..476, 64..110) closes side menu.
     click(window, 453.0, 87.0);
     assert!(!ui.get_side_menu_open());
+
+    // Real hamburger click cancels in-flight tile Return hold (deadline while down).
+    key(window, Key::Return);
+    advance_ms(200);
+    click(
+        window,
+        ui.get_hamburger_x() + 30.0,
+        ui.get_hamburger_y() + 30.0,
+    );
+    assert!(ui.get_side_menu_open());
+    press_repeat(Key::Return);
+    assert!(ui.get_side_menu_open());
+    assert!(rx.try_recv().is_err());
+    advance_ms(controller::HOLD_MS);
+    assert_eq!(ui.get_menu_items().row_count(), 0);
+    click(window, 453.0, 87.0);
+    assert!(!ui.get_side_menu_open());
+    assert_eq!(ui.get_menu_items().row_count(), 0);
+    assert!(rx.try_recv().is_err());
+    release(window, Key::Return);
+    assert!(rx.try_recv().is_err());
+    assert_eq!(ui.get_menu_items().row_count(), 0);
+
+    // Real hamburger click cancels in-flight tile Return hold (release before deadline).
+    key(window, Key::Return);
+    advance_ms(200);
+    click(
+        window,
+        ui.get_hamburger_x() + 30.0,
+        ui.get_hamburger_y() + 30.0,
+    );
+    assert!(ui.get_side_menu_open());
+    click(window, 453.0, 87.0);
+    assert!(!ui.get_side_menu_open());
+    release(window, Key::Return);
+    assert!(rx.try_recv().is_err());
+    advance_ms(controller::HOLD_MS);
+    assert_eq!(ui.get_menu_items().row_count(), 0);
+    assert!(rx.try_recv().is_err());
+
+    // Normal short press launches on release and does not open menu after HOLD_MS.
+    key(window, Key::Return);
+    advance_ms(200);
+    assert_eq!(ui.get_menu_items().row_count(), 0);
+    release(window, Key::Return);
+    let cmd = rx.try_recv().unwrap();
+    assert_eq!(cmd.op, Operation::Launch);
+    advance_ms(controller::HOLD_MS);
+    assert_eq!(ui.get_menu_items().row_count(), 0);
+
+    // Normal long press opens 4-item context menu; repeat/release do not launch.
+    key(window, Key::Return);
+    advance_ms(controller::HOLD_MS + 50);
+    assert_eq!(ui.get_menu_items().row_count(), 4);
+    press_repeat(Key::Return);
+    assert_eq!(ui.get_menu_items().row_count(), 4);
+    assert!(rx.try_recv().is_err());
+    release(window, Key::Return);
+    assert!(rx.try_recv().is_err());
+    key(window, Key::Escape);
+    release(window, Key::Escape);
+    assert_eq!(ui.get_menu_items().row_count(), 0);
+
+    // Interrupt matrix: Up, Up->Down, Key::Menu, Update::Snapshot, Escape.
+    for kind in ["up", "up_down", "menu", "snapshot", "escape"] {
+        // (a) Deadline while Return stays down.
+        key(window, Key::Return);
+        advance_ms(200);
+        match kind {
+            "up" => {
+                key(window, Key::UpArrow);
+                release(window, Key::UpArrow);
+            }
+            "up_down" => {
+                key(window, Key::UpArrow);
+                release(window, Key::UpArrow);
+                key(window, Key::DownArrow);
+                release(window, Key::DownArrow);
+            }
+            "menu" => {
+                key(window, Key::Menu);
+                release(window, Key::Menu);
+                assert!(ui.get_side_menu_open());
+                press_repeat(Key::Return);
+                assert!(ui.get_side_menu_open());
+            }
+            "snapshot" => {
+                handles.apply(
+                    ui,
+                    Update::Snapshot {
+                        tiles: catalog_tiles(&serde_json::json!([
+                            {"id":"com.albox.app.e","name":"Alpha"},
+                            {"id":"com.albox.app.d","name":"Bravo"},
+                            {"id":"com.albox.app.c","name":"Charlie"},
+                            {"id":"com.albox.app.b","name":"Delta"},
+                            {"id":"com.albox.app.a","name":"Echo"}
+                        ]))
+                        .unwrap(),
+                        running: HashSet::new(),
+                    },
+                );
+            }
+            "escape" => {
+                key(window, Key::Escape);
+                release(window, Key::Escape);
+            }
+            _ => unreachable!(),
+        }
+        advance_ms(controller::HOLD_MS);
+        assert_eq!(ui.get_menu_items().row_count(), 0, "{kind} (a) menu");
+        if kind == "menu" {
+            key(window, Key::Menu);
+            release(window, Key::Menu);
+            assert!(!ui.get_side_menu_open());
+            assert_eq!(ui.get_menu_items().row_count(), 0, "{kind} (a) after close");
+        }
+        release(window, Key::Return);
+        assert!(rx.try_recv().is_err(), "{kind} (a) launch");
+        assert_eq!(ui.get_menu_items().row_count(), 0, "{kind} (a) post-release");
+        if ui.get_hamburger_focused() {
+            key(window, Key::DownArrow);
+            release(window, Key::DownArrow);
+        }
+
+        // (b) Release before deadline.
+        key(window, Key::Return);
+        advance_ms(200);
+        match kind {
+            "up" => {
+                key(window, Key::UpArrow);
+                release(window, Key::UpArrow);
+            }
+            "up_down" => {
+                key(window, Key::UpArrow);
+                release(window, Key::UpArrow);
+                key(window, Key::DownArrow);
+                release(window, Key::DownArrow);
+            }
+            "menu" => {
+                key(window, Key::Menu);
+                release(window, Key::Menu);
+                assert!(ui.get_side_menu_open());
+                key(window, Key::Menu);
+                release(window, Key::Menu);
+                assert!(!ui.get_side_menu_open());
+            }
+            "snapshot" => {
+                handles.apply(
+                    ui,
+                    Update::Snapshot {
+                        tiles: catalog_tiles(&serde_json::json!([
+                            {"id":"com.albox.app.e","name":"Alpha"},
+                            {"id":"com.albox.app.d","name":"Bravo"},
+                            {"id":"com.albox.app.c","name":"Charlie"},
+                            {"id":"com.albox.app.b","name":"Delta"},
+                            {"id":"com.albox.app.a","name":"Echo"}
+                        ]))
+                        .unwrap(),
+                        running: HashSet::new(),
+                    },
+                );
+            }
+            "escape" => {
+                key(window, Key::Escape);
+                release(window, Key::Escape);
+            }
+            _ => unreachable!(),
+        }
+        release(window, Key::Return);
+        assert!(rx.try_recv().is_err(), "{kind} (b) early launch");
+        advance_ms(controller::HOLD_MS);
+        assert_eq!(ui.get_menu_items().row_count(), 0, "{kind} (b) late menu");
+        assert!(rx.try_recv().is_err(), "{kind} (b) late launch");
+        if ui.get_hamburger_focused() {
+            key(window, Key::DownArrow);
+            release(window, Key::DownArrow);
+        }
+    }
 
     // Scroll leak guard: with >=6 tiles, scrolling right-side tile changes focus when closed
     // and leaves focused_index/page_start unchanged when open.
@@ -778,6 +1100,65 @@ fn assert_production_catalog_flow(
     window.dispatch_event(WindowEvent::KeyPressed { text: "m".into() });
     ui.invoke_side_menu_clicked(0);
     assert!(!ui.get_side_menu_open());
+
+    // Multi-page (6 tiles): Up from page 2 (index 5) pages to 0 first, second Up focuses hamburger.
+    handles.apply(
+        ui,
+        Update::Snapshot {
+            tiles: catalog_tiles(&serde_json::json!([
+                {"id":"com.albox.app.1","name":"One"},
+                {"id":"com.albox.app.2","name":"Two"},
+                {"id":"com.albox.app.3","name":"Three"},
+                {"id":"com.albox.app.4","name":"Four"},
+                {"id":"com.albox.app.5","name":"Five"},
+                {"id":"com.albox.app.6","name":"Six"}
+            ]))
+            .unwrap(),
+            running: HashSet::new(),
+        },
+    );
+    handles.state.set(5);
+    ui.set_focused_index(5);
+    assert_eq!(ui.get_page_start(), 5);
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
+    assert!(!ui.get_hamburger_focused());
+    assert_eq!(ui.get_focused_index(), 0);
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
+    assert!(ui.get_hamburger_focused());
+    assert_eq!(ui.get_focused_index(), 0);
+
+    // tile_hovered / tile_scrolled / tile_context_menu / Update::Snapshot clear hamburger_focused.
+    ui.invoke_tile_hovered(0);
+    assert!(!ui.get_hamburger_focused());
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
+    assert!(ui.get_hamburger_focused());
+    ui.invoke_tile_scrolled(-120.0);
+    assert!(!ui.get_hamburger_focused());
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
+    assert!(ui.get_hamburger_focused());
+    ui.invoke_tile_context_menu(0);
+    assert!(!ui.get_hamburger_focused());
+    key(window, Key::Escape);
+    release(window, Key::Escape);
+    key(window, Key::UpArrow);
+    release(window, Key::UpArrow);
+    assert!(ui.get_hamburger_focused());
+    handles.apply(
+        ui,
+        Update::Snapshot {
+            tiles: catalog_tiles(&serde_json::json!([
+                {"id":"com.albox.app.four","name":"Four"},
+                {"id":"com.albox.app.five","name":"Five"}
+            ]))
+            .unwrap(),
+            running: HashSet::new(),
+        },
+    );
+    assert!(!ui.get_hamburger_focused());
 }
 
 #[test]
