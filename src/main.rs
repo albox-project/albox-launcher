@@ -1,5 +1,5 @@
 use albox_launcher::dispatcher::{self, Command, Operation, Update};
-use albox_launcher::model::{home_down_target, Direction, Tile};
+use albox_launcher::model::{grid_down_target, Direction, Tile};
 use albox_launcher::{tile_view, MainWindow, TileView};
 use slint::{ComponentHandle, Model, SharedString};
 use std::cell::{Cell, RefCell};
@@ -315,7 +315,8 @@ fn page_focus(index: usize, count: usize, direction: Direction) -> usize {
 }
 
 // Scrollable 5xN grid. Left/Right wrap linearly across the catalog;
-// Up/Down move vertically between rows, clamping at the edges.
+// Up/Down move vertically between rows, clamping at the edges; Down goes to the
+// last app of a shorter row.
 fn grid_focus(index: usize, count: usize, direction: Direction) -> usize {
     if count == 0 {
         return 0;
@@ -331,13 +332,7 @@ fn grid_focus(index: usize, count: usize, direction: Direction) -> usize {
                 index
             }
         }
-        Direction::Down => {
-            if index + 5 < count {
-                index + 5
-            } else {
-                index
-            }
-        }
+        Direction::Down => grid_down_target(index, count).unwrap_or(index),
     }
 }
 
@@ -764,7 +759,7 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                     w.set_widget_focused_index(h.widget_last_focus.get() as i32);
                 }
                 Direction::Down => {
-                    if let Some(target) = home_down_target(h.state.get(), count) {
+                    if let Some(target) = grid_down_target(h.state.get(), count) {
                         h.grid_last_focus.set(target);
                         h.enter_grid(&w);
                     }

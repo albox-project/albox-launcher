@@ -92,25 +92,10 @@ pub enum Direction {
     Down,
 }
 
-pub fn move_focus(index: usize, count: usize, columns: usize, direction: Direction) -> usize {
-    if count == 0 || columns == 0 {
-        return 0;
-    }
-    let index = index.min(count - 1);
-    let row = index / columns;
-    let col = index % columns;
-    match direction {
-        Direction::Left if col > 0 => index - 1,
-        Direction::Right if col + 1 < columns && index + 1 < count => index + 1,
-        Direction::Up if row > 0 => (index - columns).min(count - 1),
-        Direction::Down if index + columns < count => index + columns,
-        _ => index,
-    }
-}
-
-/// Grid index below the home apps row tile at `index`, or `None` when the
-/// five-column grid has no row below it. A partial last row clamps to its end.
-pub fn home_down_target(index: usize, count: usize) -> Option<usize> {
+/// Grid index below the tile at `index`, in the grid or in the home apps row, or
+/// `None` when the five-column grid has no row below it. A partial last row
+/// clamps to its end.
+pub fn grid_down_target(index: usize, count: usize) -> Option<usize> {
     if count == 0 {
         return None;
     }
@@ -125,14 +110,23 @@ pub fn home_down_target(index: usize, count: usize) -> Option<usize> {
 mod tests {
     use super::*;
     #[test]
-    fn home_down_target_needs_a_row_below() {
-        assert_eq!(home_down_target(1, 5), None);
-        assert_eq!(home_down_target(1, 3), None);
-        assert_eq!(home_down_target(1, 6), Some(5));
-        assert_eq!(home_down_target(1, 7), Some(6));
-        assert_eq!(home_down_target(7, 12), Some(11));
-        assert_eq!(home_down_target(11, 12), None);
-        assert_eq!(home_down_target(0, 0), None);
+    fn grid_down_target_needs_a_row_below() {
+        assert_eq!(grid_down_target(1, 5), None);
+        assert_eq!(grid_down_target(1, 3), None);
+        assert_eq!(grid_down_target(1, 6), Some(5));
+        assert_eq!(grid_down_target(1, 7), Some(6));
+        assert_eq!(grid_down_target(7, 12), Some(11));
+        assert_eq!(grid_down_target(11, 12), None);
+        assert_eq!(grid_down_target(0, 0), None);
+        for index in 1..5 {
+            assert_eq!(grid_down_target(index, 6), Some(5));
+        }
+        assert_eq!(grid_down_target(5, 6), None);
+        assert_eq!(grid_down_target(1, 8), Some(6));
+        assert_eq!(grid_down_target(3, 8), Some(7));
+        assert_eq!(grid_down_target(4, 8), Some(7));
+        assert_eq!(grid_down_target(6, 8), None);
+        assert_eq!(grid_down_target(4, 10), Some(9));
     }
     #[test]
     fn catalog_is_sorted_deduplicated_and_excludes_launcher() {

@@ -1468,12 +1468,12 @@ fn assert_figma_apps_grid(
     key(window, Key::UpArrow);
     release(window, Key::UpArrow);
     assert_eq!(ui.get_focused_index(), 0);
-    // C Down clamps
+    // C Down goes to the last app of the shorter row
     handles.state.set(2);
     ui.set_focused_index(2);
     key(window, Key::DownArrow);
     release(window, Key::DownArrow);
-    assert_eq!(ui.get_focused_index(), 2);
+    assert_eq!(ui.get_focused_index(), 6);
     // E Up -> Hamburger -> Down -> E
     handles.state.set(4);
     ui.set_focused_index(4);
@@ -1678,7 +1678,7 @@ fn assert_figma_apps_grid(
     release(window, Key::Escape);
     assert_eq!(ui.get_menu_items().row_count(), 0);
     assert!(ui.get_grid_view());
-    // Down on row 3 clamps; partial last row empty column (index 12 -> 17 >= count) clamps in place.
+    // Down on row 3 clamps; partial last row empty column (index 12 -> 17 >= count) goes to the last app.
     key(window, Key::DownArrow);
     release(window, Key::DownArrow);
     assert_eq!(ui.get_focused_index(), 15);
@@ -1687,7 +1687,7 @@ fn assert_figma_apps_grid(
     ui.set_focused_index(12);
     key(window, Key::DownArrow);
     release(window, Key::DownArrow);
-    assert_eq!(ui.get_focused_index(), 12);
+    assert_eq!(ui.get_focused_index(), 16);
     // on_tile_scrolled downward moves beyond row 1 and keeps focus visible.
     handles.state.set(5);
     handles.grid_last_focus.set(5);
@@ -2274,6 +2274,79 @@ fn assert_motion(
         next > Duration::ZERO && next <= Duration::from_secs(30),
         "idle wake horizon is the 30 s clock timer, got {next:?}"
     );
+}
+
+#[test]
+fn down_in_grid_goes_to_last_app_of_shorter_row() {
+    let (window, ui, handles) = home_apps_second_tile(6);
+    ui.invoke_side_menu_clicked(1);
+    assert!(ui.get_grid_view());
+    let apply = |count: usize, from: usize| {
+        let tiles: Vec<_> = (0..count)
+            .map(|i| serde_json::json!({"id": format!("com.albox.app.d{i:02}"), "name": format!("D {i}")}))
+            .collect();
+        handles.apply(
+            &ui,
+            Update::Snapshot {
+                tiles: catalog_tiles(&serde_json::Value::Array(tiles)).unwrap(),
+                running: HashSet::new(),
+            },
+        );
+        handles.state.set(from);
+        handles.grid_last_focus.set(from);
+        ui.set_focused_index(from as i32);
+        ui.set_grid_scroll_row(0);
+    };
+    // (count, from, to, scroll row)
+    for (count, from, to, scroll_row) in [
+        (6, 0, 5, 0),
+        (6, 1, 5, 0),
+        (6, 2, 5, 0),
+        (6, 3, 5, 0),
+        (6, 4, 5, 0),
+        (6, 5, 5, 0),
+        (8, 1, 6, 0),
+        (8, 3, 7, 0),
+        (8, 4, 7, 0),
+        (8, 6, 6, 0),
+        (10, 4, 9, 0),
+        (5, 4, 4, 0),
+        (17, 12, 16, 1),
+        (17, 14, 16, 1),
+        (17, 15, 15, 1),
+    ] {
+        apply(count, from);
+        key(&window, Key::DownArrow);
+        release(&window, Key::DownArrow);
+        assert_eq!(ui.get_focused_index(), to, "{count} apps, Down from {from}");
+        assert_eq!(
+            ui.get_grid_scroll_row(),
+            scroll_row,
+            "{count} apps, Down from {from}"
+        );
+    }
+    // The wheel follows the same rule.
+    apply(6, 4);
+    ui.invoke_tile_scrolled(120.0);
+    assert_eq!(ui.get_focused_index(), 5);
+    ui.invoke_tile_scrolled(-120.0);
+    assert_eq!(ui.get_focused_index(), 0);
+}
+
+#[test]
+fn down_from_last_apps_row_column_opens_grid() {
+    let (window, ui, handles) = home_apps_second_tile(6);
+    for _ in 1..4 {
+        key(&window, Key::RightArrow);
+        release(&window, Key::RightArrow);
+    }
+    assert!(!ui.get_grid_view());
+    assert_eq!(ui.get_focused_index(), 4);
+    key(&window, Key::DownArrow);
+    release(&window, Key::DownArrow);
+    assert!(ui.get_grid_view());
+    assert_eq!(ui.get_focused_index(), 5);
+    assert_eq!(handles.grid_last_focus.get(), 5);
 }
 
 /// Fresh window with `count` tiles and home apps focus on index 1.
