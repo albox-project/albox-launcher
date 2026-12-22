@@ -79,6 +79,11 @@ export component MainWindow inherits Window {
     out property <length> u: min(root.width / 1920, root.height / 1080);
     out property <length> canvas-x: (root.width - 1920 * root.u) / 2;
     out property <length> canvas-y: (root.height - 1080 * root.u) / 2;
+    // Canvas edges snapped outwards to whole pixels, for the cached backdrop.
+    property <length> backdrop-x: floor(root.canvas-x / 1phx) * 1phx;
+    property <length> backdrop-y: floor(root.canvas-y / 1phx) * 1phx;
+    property <length> backdrop-right: ceil((root.canvas-x + 1920 * root.u) / 1phx) * 1phx;
+    property <length> backdrop-bottom: ceil((root.canvas-y + 1080 * root.u) / 1phx) * 1phx;
     out property <length> tile-width: 340 * root.u;
     out property <length> tile-pitch: 372 * root.u;
     out property <length> row-x: root.canvas-x + 46 * root.u;
@@ -293,10 +298,45 @@ export component MainWindow inherits Window {
             accept
         }
     }
-    Image {
-        x: root.canvas-x; y: root.canvas-y;
-        width: 1920 * root.u; height: 1080 * root.u;
-        source: @image-url("../assets/home-wallpaper.jpg"); image-fit: cover;
+    // The still part of home, drawn once into a cached layer and then copied.
+    // The wrappers have no size on purpose: a layer then covers only its
+    // children. Put nothing in here that changes while the drawer or grid moves.
+    Rectangle {
+        x: 0px; y: 0px; width: 0px; height: 0px;
+        cache-rendering-hint: !root.grid-view && root.grid-t == 0;
+        Rectangle {
+            x: 0px; y: 0px; width: 0px; height: 0px;
+            cache-rendering-hint: true;
+            Rectangle {
+                x: root.backdrop-x; y: root.backdrop-y;
+                width: root.backdrop-right - root.backdrop-x;
+                height: root.backdrop-bottom - root.backdrop-y;
+                background: Theme.bg;
+            }
+            Image {
+                x: root.canvas-x; y: root.canvas-y;
+                width: 1920 * root.u; height: 1080 * root.u;
+                source: @image-url("../assets/home-wallpaper.jpg"); image-fit: cover;
+            }
+        }
+        for k in 3: Rectangle {
+            visible: root.grid-t < 1;
+            x: root.card-x + k * root.card-pitch;
+            y: k == 0 ? root.card1-y : root.card-y;
+            width: root.card-width; height: root.card-height;
+            WidgetCard {
+                x: 0px; y: 0px; width: parent.width; height: parent.height;
+                opacity: 1 - root.grid-t;
+                u: root.u;
+                title: k == 0 ? "Widget 1" : k == 1 ? "Widget 2" : "Widget 3";
+            }
+        }
+        Text {
+            visible: root.grid-t < 1;
+            opacity: 1 - root.grid-t;
+            x: root.canvas-x + 48 * root.u; y: root.canvas-y + 761 * root.u;
+            text: "Application"; color: Theme.text; font-size: 28 * root.u;
+        }
     }
     Rectangle {
         x: root.hamburger-x; y: root.hamburger-y;
@@ -343,37 +383,25 @@ export component MainWindow inherits Window {
             vertical-alignment: center;
         }
     }
-    for k in 3: WidgetCard {
-        visible: root.grid-t < 1;
-        opacity: 1 - root.grid-t;
-        x: root.card-x + k * root.card-pitch;
-        y: k == 0 ? root.card1-y : root.card-y;
-        width: root.card-width; height: root.card-height;
-        u: root.u;
-        title: k == 0 ? "Widget 1" : k == 1 ? "Widget 2" : "Widget 3";
-    }
-    Text {
-        visible: root.grid-t < 1;
-        opacity: 1 - root.grid-t;
-        x: root.canvas-x + 48 * root.u; y: root.canvas-y + 761 * root.u;
-        text: "Application"; color: Theme.text; font-size: 28 * root.u;
-    }
     if root.tiles.length == 0: Text {
         x: root.row-x; y: root.grid-view ? root.grid-row1-y : root.row-y; width: root.row-width;
         text: "No apps available"; color: Theme.text-dim; font-size: 28 * root.u;
     }
-    for tile[i] in root.tiles: Tile {
+    for tile[i] in root.tiles: Rectangle {
         visible: (root.tile-in-home(i) && root.grid-t < 1) || (root.tile-in-grid(i) && root.grid-t > 0);
-        opacity: (root.tile-in-home(i) && root.tile-in-grid(i)) ? 1 : root.tile-in-home(i) ? 1 - root.grid-t : root.grid-t;
         x: root.tile-x(i);
         y: root.tile-y(i);
         width: root.tile-width; height: root.row-height;
-        data: tile; u: root.u;
-        pressed: root.pressed;
-        hovered => { root.tile-hovered(i); }
-        clicked => { root.tile-clicked(i); }
-        scrolled(delta) => { root.tile-scrolled(delta); }
-        context-menu => { root.tile-context-menu(i); }
+        Tile {
+            x: 0px; y: 0px; width: parent.width; height: parent.height;
+            opacity: (root.tile-in-home(i) && root.tile-in-grid(i)) ? 1 : root.tile-in-home(i) ? 1 - root.grid-t : root.grid-t;
+            data: tile; u: root.u;
+            pressed: root.pressed;
+            hovered => { root.tile-hovered(i); }
+            clicked => { root.tile-clicked(i); }
+            scrolled(delta) => { root.tile-scrolled(delta); }
+            context-menu => { root.tile-context-menu(i); }
+        }
     }
     Rectangle {
         x: root.ring-x; y: root.ring-y;
