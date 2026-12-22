@@ -108,9 +108,32 @@ pub fn move_focus(index: usize, count: usize, columns: usize, direction: Directi
     }
 }
 
+/// Grid index below the home apps row tile at `index`, or `None` when the
+/// five-column grid has no row below it. A partial last row clamps to its end.
+pub fn home_down_target(index: usize, count: usize) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    let index = index.min(count - 1);
+    if (index / 5 + 1) * 5 >= count {
+        return None;
+    }
+    Some((index + 5).min(count - 1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn home_down_target_needs_a_row_below() {
+        assert_eq!(home_down_target(1, 5), None);
+        assert_eq!(home_down_target(1, 3), None);
+        assert_eq!(home_down_target(1, 6), Some(5));
+        assert_eq!(home_down_target(1, 7), Some(6));
+        assert_eq!(home_down_target(7, 12), Some(11));
+        assert_eq!(home_down_target(11, 12), None);
+        assert_eq!(home_down_target(0, 0), None);
+    }
     #[test]
     fn catalog_is_sorted_deduplicated_and_excludes_launcher() {
         let tiles = catalog_tiles(&serde_json::json!([

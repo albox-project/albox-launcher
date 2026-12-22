@@ -1,5 +1,5 @@
 use albox_launcher::dispatcher::{self, Command, Operation, Update};
-use albox_launcher::model::{Direction, Tile};
+use albox_launcher::model::{home_down_target, Direction, Tile};
 use albox_launcher::{tile_view, MainWindow, TileView};
 use slint::{ComponentHandle, Model, SharedString};
 use std::cell::{Cell, RefCell};
@@ -759,7 +759,12 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                     w.set_widgets_focused(true);
                     w.set_widget_focused_index(h.widget_last_focus.get() as i32);
                 }
-                Direction::Down => h.enter_grid(&w),
+                Direction::Down => {
+                    if let Some(target) = home_down_target(h.state.get(), count) {
+                        h.grid_last_focus.set(target);
+                        h.enter_grid(&w);
+                    }
+                }
                 Direction::Left | Direction::Right => {
                     let next = page_focus(h.state.get(), count, direction);
                     h.state.set(next);

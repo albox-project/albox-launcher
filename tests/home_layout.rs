@@ -1753,7 +1753,7 @@ fn assert_figma_apps_grid(
     advance(controller::HOLD_MS);
     assert_eq!(ui.get_menu_items().row_count(), 0);
     assert!(rx.try_recv().is_err());
-    // Down from Home Apps enters Grid, hides Widgets & Application label, and restores index 16 & scroll_row 1.
+    // Down from Home Apps enters Grid below the focused tile and hides Widgets & Application label.
     handles.home_apps_last_focus.set(2);
     handles.state.set(2);
     ui.set_focused_index(2);
@@ -1762,7 +1762,8 @@ fn assert_figma_apps_grid(
     release(window, Key::DownArrow);
     assert!(ui.get_grid_view());
     assert!(!ui.get_widgets_focused());
-    assert_eq!(ui.get_focused_index(), 16);
+    assert_eq!(ui.get_focused_index(), 7);
+    // Row 1 is already visible, so the previous scroll row is kept.
     assert_eq!(ui.get_grid_scroll_row(), 1);
     settle();
     window.draw_if_needed(|renderer| {
@@ -1792,8 +1793,8 @@ fn assert_figma_apps_grid(
     assert_eq!(ui.get_menu_items().row_count(), 0);
     assert!(!ui.get_grid_view());
     // Shrinking snapshot from 17 -> 7 clamps grid_scroll_row to 0.
-    key(window, Key::DownArrow);
-    release(window, Key::DownArrow);
+    handles.grid_last_focus.set(16);
+    ui.invoke_side_menu_clicked(1);
     assert!(ui.get_grid_view());
     assert_eq!(ui.get_grid_scroll_row(), 1);
     let tiles_7: Vec<_> = (0..7)
@@ -1812,7 +1813,7 @@ fn assert_figma_apps_grid(
         },
     );
     assert_eq!(ui.get_grid_scroll_row(), 0);
-    // Empty catalog Down from Home Apps opens Grid with scroll 0, Home returns.
+    // Empty catalog Down from Home Apps stays on Home.
     handles.apply(
         ui,
         Update::Snapshot {
@@ -1824,11 +1825,8 @@ fn assert_figma_apps_grid(
     ui.set_widgets_focused(false);
     key(window, Key::DownArrow);
     release(window, Key::DownArrow);
-    assert!(ui.get_grid_view());
-    assert_eq!(ui.get_grid_scroll_row(), 0);
-    key(window, Key::Home);
-    release(window, Key::Home);
     assert!(!ui.get_grid_view());
+    assert_eq!(ui.get_grid_scroll_row(), 0);
     // Restore 12-tile catalog for per-section focus memory assertions below.
     let tiles_12: Vec<_> = (0..12)
         .map(|i| {
@@ -2134,8 +2132,10 @@ fn assert_motion(
     );
 
     // c. Home -> Grid: 0.38 s ease-in-out, ring glued to the focused tile.
+    // Enter on the same column of row 1; Down from the apps row lands a row lower.
     handles.grid_last_focus.set(1);
-    press(window, ui, Key::DownArrow);
+    ui.invoke_side_menu_clicked(1);
+    let _ = (ring_rect(ui), ui.get_ring_opacity(), ui.get_grid_t());
     assert!(ui.get_grid_view());
     assert_eq!(ui.get_grid_t(), 0.0);
     advance(190);
@@ -2270,6 +2270,60 @@ fn assert_motion(
         next > Duration::ZERO && next <= Duration::from_secs(30),
         "idle wake horizon is the 30 s clock timer, got {next:?}"
     );
+}
+
+/// Fresh window with `count` tiles and home apps focus on index 1.
+fn home_apps_second_tile(
+    count: usize,
+) -> (
+    Rc<MinimalSoftwareWindow>,
+    MainWindow,
+    Rc<controller::LauncherHandles>,
+) {
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).unwrap();
+    let ui = MainWindow::new().unwrap();
+    ui.show().unwrap();
+    window.set_size(slint::PhysicalSize::new(1920, 1080));
+    let (tx, _rx) = std::sync::mpsc::sync_channel::<Command>(16);
+    let handles = controller::wire_window(&ui, tx);
+    let tiles: Vec<_> = (0..count)
+        .map(|i| serde_json::json!({"id": format!("com.albox.app.d{i:02}"), "name": format!("D {i}")}))
+        .collect();
+    handles.apply(
+        &ui,
+        Update::Snapshot {
+            tiles: catalog_tiles(&serde_json::Value::Array(tiles)).unwrap(),
+            running: HashSet::new(),
+        },
+    );
+    key(&window, Key::RightArrow);
+    release(&window, Key::RightArrow);
+    assert!(!ui.get_grid_view() && !ui.get_widgets_focused());
+    assert_eq!(ui.get_focused_index(), 1);
+    (window, ui, handles)
+}
+
+#[test]
+fn down_from_apps_row_without_second_row_keeps_focus() {
+    let (window, ui, _handles) = home_apps_second_tile(5);
+    key(&window, Key::DownArrow);
+    release(&window, Key::DownArrow);
+    assert!(!ui.get_grid_view());
+    assert!(!ui.get_widgets_focused());
+    assert_eq!(ui.get_focused_index(), 1);
+}
+
+#[test]
+fn down_from_apps_row_moves_to_same_column_of_second_row() {
+    let (window, ui, handles) = home_apps_second_tile(17);
+    handles.grid_last_focus.set(0);
+    key(&window, Key::DownArrow);
+    release(&window, Key::DownArrow);
+    assert!(ui.get_grid_view());
+    assert_eq!(ui.get_focused_index(), 6);
+    assert_eq!(ui.get_grid_scroll_row(), 0);
+    assert_eq!(handles.grid_last_focus.get(), 6);
 }
 
 #[test]
@@ -2468,7 +2522,8 @@ fn assert_debug_lines(window: &MinimalSoftwareWindow, ui: &MainWindow) {
     );
     assert!(matches!(rx.try_recv(), Ok(c) if c.op == Operation::Launch));
 
-    // Enabled: Down, Down, Enter produces the ordered lines.
+    // Enabled: Down, Down, Enter produces the ordered lines. The first Down lands
+    // below apps tile 0, the second has no row left and logs nothing.
     enabled.set(true);
     debug_reset(ui);
     let (tx, rx) = std::sync::mpsc::sync_channel::<Command>(16);
@@ -2494,7 +2549,6 @@ fn assert_debug_lines(window: &MinimalSoftwareWindow, ui: &MainWindow) {
         vec![
             "LAUNCHER_VIEW view=grid",
             "LAUNCHER_ANIM intent=grid_open",
-            "LAUNCHER_FOCUS section=grid index=0 id=com.albox.app.a",
             "LAUNCHER_FOCUS section=grid index=5 id=com.albox.app.f",
             "LAUNCHER_ACTION op=launch id=com.albox.app.f",
         ]
@@ -2502,14 +2556,14 @@ fn assert_debug_lines(window: &MinimalSoftwareWindow, ui: &MainWindow) {
     assert!(matches!(rx.try_recv(), Ok(c) if c.op == Operation::Launch));
     assert!(handles.debug.idle_timer_created());
     advance(449);
-    assert_eq!(lines.borrow().len(), 5, "idle fired before 450 ms");
+    assert_eq!(lines.borrow().len(), 4, "idle fired before 450 ms");
     advance(2);
     assert_eq!(
         lines.borrow().last().map(String::as_str),
         Some("LAUNCHER_IDLE after=LAUNCHER_ACTION")
     );
     advance(2000);
-    assert_eq!(lines.borrow().len(), 6, "idle is single-shot");
+    assert_eq!(lines.borrow().len(), 5, "idle is single-shot");
 
     // Drawer: Menu opens, Escape closes; idle restarts per logged event.
     lines.borrow_mut().clear();
