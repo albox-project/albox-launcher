@@ -7,7 +7,14 @@ use slint::platform::{Key, Platform, WindowAdapter, WindowEvent};
 use slint::{ComponentHandle, Model};
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+
+static FAKE_TIME_MS: AtomicU64 = AtomicU64::new(0);
+fn settle() {
+    FAKE_TIME_MS.fetch_add(400, Ordering::SeqCst);
+    slint::platform::update_timers_and_animations();
+}
 
 #[allow(dead_code)]
 mod bin_controller {
@@ -19,7 +26,7 @@ impl Platform for TestPlatform {
         Ok(self.0.clone())
     }
     fn duration_since_start(&self) -> Duration {
-        Duration::from_millis(0)
+        Duration::from_millis(FAKE_TIME_MS.load(Ordering::SeqCst))
     }
 }
 #[test]
@@ -45,6 +52,7 @@ fn dispatcher_menu_and_failure_toast() {
         text: Key::RightArrow.into(),
     });
     assert_eq!(ui.get_focused_index(), 1);
+    settle();
     window.dispatch_event(WindowEvent::KeyPressed {
         text: Key::Return.into(),
     });

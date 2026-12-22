@@ -9,6 +9,9 @@ use slint::platform::{Key, Platform, WindowAdapter, WindowEvent};
 use slint::ComponentHandle;
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+static FAKE_TIME_MS: AtomicU64 = AtomicU64::new(0);
 #[allow(dead_code)]
 mod controller {
     include!("../src/main.rs");
@@ -18,6 +21,13 @@ impl Platform for TestPlatform {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
         Ok(self.0.clone())
     }
+    fn duration_since_start(&self) -> Duration {
+        Duration::from_millis(FAKE_TIME_MS.load(Ordering::SeqCst))
+    }
+}
+fn settle() {
+    FAKE_TIME_MS.fetch_add(400, Ordering::SeqCst);
+    slint::platform::update_timers_and_animations();
 }
 #[test]
 fn fourteen_tiles_page_and_resize_without_losing_focus() {
@@ -46,11 +56,15 @@ fn fourteen_tiles_page_and_resize_without_losing_focus() {
         },
     );
     for _ in 0..7 {
+        let _ = ui.get_ring_x();
         window.dispatch_event(WindowEvent::KeyPressed {
             text: Key::RightArrow.into(),
         });
     }
+    let _ = ui.get_ring_x();
     assert_eq!(ui.get_focused_index(), 7);
+    settle();
+    let _ = ui.get_ring_x();
     for (w, h) in [
         (1920usize, 1080usize),
         (1720, 1440),
@@ -58,6 +72,10 @@ fn fourteen_tiles_page_and_resize_without_losing_focus() {
         (3840, 2160),
     ] {
         window.set_size(slint::PhysicalSize::new(w as u32, h as u32));
+        assert!(
+            !window.has_active_animations(),
+            "{w}x{h}: resize started an animation"
+        );
         assert_eq!(ui.get_page_start(), 5);
         assert_eq!(ui.get_focused_index(), 7);
         assert!(ui.get_row_x() + ui.get_row_width() <= w as f32 + 0.1);
