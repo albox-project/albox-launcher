@@ -7,9 +7,9 @@ use slint::platform::{Key, Platform, PointerEventButton, WindowAdapter, WindowEv
 use slint::ComponentHandle;
 use slint::LogicalPosition;
 use slint::Model;
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
@@ -18,7 +18,11 @@ mod controller {
     include!("../src/main.rs");
 }
 
-static FAKE_TIME_MS: AtomicU64 = AtomicU64::new(0);
+// Per thread, like Slint's platform and animation driver, so parallel tests
+// cannot move each other's clock.
+thread_local! {
+    static FAKE_TIME_MS: Cell<u64> = const { Cell::new(0) };
+}
 
 struct TestPlatform(Rc<MinimalSoftwareWindow>);
 impl Platform for TestPlatform {
@@ -26,12 +30,12 @@ impl Platform for TestPlatform {
         Ok(self.0.clone())
     }
     fn duration_since_start(&self) -> Duration {
-        Duration::from_millis(FAKE_TIME_MS.load(Ordering::SeqCst))
+        Duration::from_millis(FAKE_TIME_MS.get())
     }
 }
 
 fn advance(delta: u64) {
-    FAKE_TIME_MS.fetch_add(delta, Ordering::SeqCst);
+    FAKE_TIME_MS.set(FAKE_TIME_MS.get() + delta);
     slint::platform::update_timers_and_animations();
 }
 fn settle() {
@@ -179,24 +183,24 @@ fn assert_clock_refresh_wiring(ui: &MainWindow, before_wire: &str) {
     assert_clock_matches_window(initial.as_str(), before_wire, &after);
 
     ui.set_clock_text("99:99".into());
-    FAKE_TIME_MS.store(29_999, Ordering::SeqCst);
+    FAKE_TIME_MS.set(29_999);
     slint::platform::update_timers_and_animations();
     assert_eq!(ui.get_clock_text().as_str(), "99:99");
 
     let before = controller::local_time_text();
-    FAKE_TIME_MS.store(30_000, Ordering::SeqCst);
+    FAKE_TIME_MS.set(30_000);
     slint::platform::update_timers_and_animations();
     let updated = ui.get_clock_text();
     let after = controller::local_time_text();
     assert_clock_matches_window(updated.as_str(), &before, &after);
 
     ui.set_clock_text("88:88".into());
-    FAKE_TIME_MS.store(59_999, Ordering::SeqCst);
+    FAKE_TIME_MS.set(59_999);
     slint::platform::update_timers_and_animations();
     assert_eq!(ui.get_clock_text().as_str(), "88:88");
 
     let before = controller::local_time_text();
-    FAKE_TIME_MS.store(60_000, Ordering::SeqCst);
+    FAKE_TIME_MS.set(60_000);
     slint::platform::update_timers_and_animations();
     let updated = ui.get_clock_text();
     let after = controller::local_time_text();
@@ -2324,6 +2328,156 @@ fn down_from_apps_row_moves_to_same_column_of_second_row() {
     assert_eq!(ui.get_focused_index(), 6);
     assert_eq!(ui.get_grid_scroll_row(), 0);
     assert_eq!(handles.grid_last_focus.get(), 6);
+}
+
+/// Samples a 380 ms view transition every 10 ms, from t+0.
+fn sample_transition(ui: &MainWindow, mut check: impl FnMut(u64)) {
+    for t in (0..=380).step_by(10) {
+        if t > 0 {
+            advance(10);
+        }
+        let (x, y, ..) = ring_rect(ui);
+        println!(
+            "t+{t}: ring ({x:.1},{y:.1}) grid_t {:.3} page_start {}",
+            ui.get_grid_t(),
+            ui.get_page_start()
+        );
+        check(t);
+    }
+}
+
+/// The ring is inside the 1920x1080 window and between `start` and `target`.
+fn assert_ring_on_path(ui: &MainWindow, start: (f32, f32), target: (f32, f32), t: u64) {
+    let (x, y, w, h) = ring_rect(ui);
+    assert!(
+        x >= 0.0 && y >= 0.0 && x + w <= 1920.0 && y + h <= 1080.0,
+        "t+{t}: ring ({x},{y},{w},{h}) outside the window, page_start {}",
+        ui.get_page_start()
+    );
+    for (label, value, a, b) in [("x", x, start.0, target.0), ("y", y, start.1, target.1)] {
+        assert!(
+            value >= a.min(b) - 1.0 && value <= a.max(b) + 1.0,
+            "t+{t}: ring {label} {value} not between {a} and {b}"
+        );
+    }
+}
+
+/// Grid entry through the side menu onto a tile of a scrolled grid.
+fn assert_side_menu_entry_from_second_tile() {
+    let (window, ui, handles) = home_apps_second_tile(17);
+    let _ = ring_rect(&ui);
+    settle();
+    handles.grid_last_focus.set(16);
+    settle();
+    let (start_x, start_y, ..) = home_tile_ring_target(&ui, 1.0);
+    assert_rect(
+        "side menu rest",
+        ring_rect(&ui),
+        home_tile_ring_target(&ui, 1.0),
+    );
+    assert!(!window.has_active_animations());
+
+    let _ = (ring_rect(&ui), ui.get_ring_opacity(), ui.get_grid_t());
+    ui.invoke_side_menu_clicked(1);
+    let _ = (ring_rect(&ui), ui.get_ring_opacity(), ui.get_grid_t());
+    assert!(ui.get_grid_view());
+    assert_eq!(ui.get_focused_index(), 16);
+    // Row 3 of the grid, shown as its third visible row.
+    let target = (
+        start_x,
+        ui.get_grid_row1_y() + 2.0 * ui.get_grid_row_pitch() - 14.0 * ui.get_u(),
+    );
+    sample_transition(&ui, |t| {
+        assert_ring_on_path(&ui, (start_x, start_y), target, t);
+        assert_eq!(ui.get_page_start(), 0, "t+{t}");
+    });
+    advance(5);
+    assert_eq!(ui.get_grid_t(), 1.0);
+    assert_ring_aligned_with_tile(&ui, 16, "side menu rest in grid");
+    assert!(!window.has_active_animations());
+}
+
+#[test]
+fn down_from_apps_row_animates_without_sweep_or_page_swap() {
+    let (window, ui, _handles) = home_apps_second_tile(17);
+    let _ = ring_rect(&ui);
+    settle();
+    let (start_x, start_y, ..) = home_tile_ring_target(&ui, 1.0);
+    assert_rect("rest", ring_rect(&ui), home_tile_ring_target(&ui, 1.0));
+    assert!(!window.has_active_animations());
+
+    press(&window, &ui, Key::DownArrow);
+    assert!(ui.get_grid_view());
+    assert_eq!(ui.get_focused_index(), 6);
+    let target = (
+        start_x,
+        ui.get_grid_row1_y() + ui.get_grid_row_pitch() - 14.0 * ui.get_u(),
+    );
+    let apps_row = |t: u64| {
+        assert_eq!(ui.get_page_start(), 0, "t+{t}");
+        let shown: Vec<i32> = (0..17).filter(|&i| ui.invoke_tile_in_home(i)).collect();
+        assert_eq!(shown, [0, 1, 2, 3, 4], "t+{t}: apps row tiles");
+        for i in 0..5 {
+            let x = ui.invoke_tile_x(i);
+            let expected = ui.get_row_x() + i as f32 * ui.get_tile_pitch();
+            assert!(
+                (x - expected).abs() <= 1.0,
+                "t+{t}: tile {i} x {x} vs {expected}"
+            );
+        }
+    };
+    let mut last_y = start_y;
+    sample_transition(&ui, |t| {
+        assert_ring_on_path(&ui, (start_x, start_y), target, t);
+        let (_, y, ..) = ring_rect(&ui);
+        assert!(y <= last_y + 0.5, "t+{t}: ring y went back {last_y} -> {y}");
+        last_y = y;
+        apps_row(t);
+        if t == 0 {
+            for i in 0..5 {
+                assert!((ui.invoke_tile_y(i) - ui.get_row_y()).abs() <= 1.0);
+            }
+            for i in 5..10 {
+                assert!(
+                    (ui.invoke_tile_y(i) - ui.get_row_y()).abs() > 1.0,
+                    "tile {i} is in the apps row"
+                );
+            }
+        }
+        if t == 190 {
+            let grid_t = ui.get_grid_t();
+            assert!(grid_t > 0.4 && grid_t < 0.6, "grid_t at 190 ms is {grid_t}");
+        }
+    });
+    advance(5);
+    assert_eq!(ui.get_grid_t(), 1.0);
+    assert_ring_aligned_with_tile(&ui, 6, "grid rest");
+    assert!(!window.has_active_animations());
+
+    // Leaving keeps the same page. Ring y is not monotonic on this path.
+    press(&window, &ui, Key::Escape);
+    assert!(!ui.get_grid_view());
+    sample_transition(&ui, |t| {
+        let (x, y, w, h) = ring_rect(&ui);
+        assert!((x - start_x).abs() <= 1.0, "exit t+{t}: ring x {x}");
+        assert!(
+            y >= 0.0 && x + w <= 1920.0 && y + h <= 1080.0,
+            "exit t+{t}: ring ({x},{y}) outside the window"
+        );
+        assert_eq!(ui.get_page_start(), 0, "exit t+{t}");
+    });
+    advance(5);
+    assert_eq!(ui.get_focused_index(), 1);
+    assert_rect(
+        "home again",
+        ring_rect(&ui),
+        home_tile_ring_target(&ui, 1.0),
+    );
+
+    // A second window needs its own thread: one Slint platform per thread.
+    std::thread::spawn(assert_side_menu_entry_from_second_tile)
+        .join()
+        .unwrap();
 }
 
 #[test]

@@ -68,8 +68,11 @@ export component MainWindow inherits Window {
     in-out property <bool> grid-view: false;
     in-out property <bool> widgets-focused: false;
     in-out property <int> widget-focused-index: 0;
-    // The five-item page always contains the focused catalog entry.
-    out property <int> page-start: floor(max(0, root.focused-index) / 5) * 5;
+    // Apps-row focus, remembered while the grid is open.
+    in property <int> home-anchor: 0;
+    property <int> home-index: root.grid-view ? root.home-anchor : root.focused-index;
+    // The five-item page of the apps-row focus.
+    out property <int> page-start: floor(max(0, root.home-index) / 5) * 5;
     in-out property <int> grid-scroll-row: 0;
     out property <int> grid-visible-rows: 3;
     out property <int> columns: 5;
@@ -106,7 +109,7 @@ export component MainWindow inherits Window {
     // Motion state. Every animated value is a unit-less float that depends only on
     // focus, grid and drawer state, never on the window size, so resizing never
     // starts an animation. Pixel values below are derived and not animated.
-    property <float> ring-hcol: max(0, root.focused-index);
+    property <float> ring-hcol: max(0, root.home-index);
     property <float> ring-gcol: mod(max(0, root.focused-index), 5);
     property <float> ring-grow: floor(max(0, root.focused-index) / 5);
     property <float> ring-wk: root.widget-focused-index;

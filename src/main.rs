@@ -480,6 +480,7 @@ impl LauncherHandles {
     }
     pub fn enter_grid(&self, window: &MainWindow) {
         let was_grid = window.get_grid_view();
+        let count = self.tiles.borrow().len();
         if !was_grid {
             if window.get_widgets_focused() {
                 self.home_section.set(HomeSection::Widgets);
@@ -487,11 +488,13 @@ impl LauncherHandles {
                 self.home_section.set(HomeSection::Apps);
                 self.home_apps_last_focus.set(self.state.get());
             }
+            // Before grid_view, so the apps row keeps its page during the transition.
+            let anchor = self.home_apps_last_focus.get();
+            window.set_home_anchor(anchor.min(count.saturating_sub(1)) as i32);
         }
         window.set_grid_view(true);
         window.set_hamburger_focused(false);
         window.set_widgets_focused(false);
-        let count = self.tiles.borrow().len();
         let next = self.grid_last_focus.get().min(count.saturating_sub(1));
         self.state.set(next);
         window.set_focused_index(next as i32);
@@ -550,6 +553,7 @@ impl LauncherHandles {
                     .and_then(|id| self.tiles.borrow().iter().position(|tile| tile.id == id))
                     .unwrap_or_else(|| self.grid_last_focus.get().min(max_idx));
                 self.home_apps_last_focus.set(next_home);
+                window.set_home_anchor(next_home as i32);
                 self.grid_last_focus.set(next_grid);
                 let active = if window.get_grid_view() {
                     next_grid
