@@ -16,6 +16,92 @@ const MODE_BROWSE: i32 = 0;
 const MODE_LAUNCHING: i32 = 1;
 pub const HOLD_MS: u64 = 500;
 pub const TOAST_MS: u64 = 4000;
+pub const IDLE_MS: u64 = 450;
+
+/// Test seam: when installed, debug lines go to `lines` (without the `t_ms`
+/// field) while `enabled` is true, instead of the albox-ipc debug sink.
+pub struct DebugSink {
+    pub enabled: Rc<Cell<bool>>,
+    pub lines: Rc<RefCell<Vec<String>>>,
+}
+
+thread_local! { static DEBUG_SINK: RefCell<Option<DebugSink>> = const { RefCell::new(None) }; }
+
+pub fn set_debug_sink(sink: Option<DebugSink>) {
+    DEBUG_SINK.with(|slot| *slot.borrow_mut() = sink);
+}
+
+/// Writes one debug line to launcher.log and reports whether it was written.
+/// `build` appends the ` key=value` fields and runs only when the line is
+/// written; it must not call back into the debug sink.
+fn debug_emit(tag: &str, build: impl FnOnce(&mut String)) -> bool {
+    let test = DEBUG_SINK.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|sink| (sink.enabled.get(), sink.lines.clone()))
+    });
+    if let Some((enabled, lines)) = test {
+        if !enabled {
+            return false;
+        }
+        let mut line = String::from(tag);
+        build(&mut line);
+        lines.borrow_mut().push(line);
+        return true;
+    }
+    let wrote = Cell::new(false);
+    albox_ipc::debuglog::debug_line("launcher", tag, |fields| {
+        wrote.set(true);
+        build(fields);
+    });
+    wrote.get()
+}
+
+/// Debug logging state. The idle timer is created lazily after the first
+/// logged event and restarted per logged event; it never exists while the
+/// debug log is absent.
+pub struct DebugLog {
+    timer: RefCell<Option<slint::Timer>>,
+    after: Rc<RefCell<String>>,
+    drawer_open: Cell<bool>,
+}
+impl DebugLog {
+    fn new() -> Self {
+        Self {
+            timer: RefCell::new(None),
+            after: Rc::new(RefCell::new(String::new())),
+            drawer_open: Cell::new(false),
+        }
+    }
+    pub fn idle_timer_created(&self) -> bool {
+        self.timer.borrow().is_some()
+    }
+    pub fn log(&self, tag: &str, build: impl FnOnce(&mut String)) {
+        if !debug_emit(tag, build) {
+            return;
+        }
+        *self.after.borrow_mut() = tag.to_string();
+        let mut slot = self.timer.borrow_mut();
+        if let Some(timer) = slot.as_ref() {
+            timer.restart();
+            return;
+        }
+        let timer = slint::Timer::default();
+        let after = self.after.clone();
+        timer.start(
+            slint::TimerMode::SingleShot,
+            Duration::from_millis(IDLE_MS),
+            move || {
+                let tag = after.borrow().clone();
+                debug_emit("LAUNCHER_IDLE", |fields| {
+                    fields.push_str(" after=");
+                    fields.push_str(&tag);
+                });
+            },
+        );
+        *slot = Some(timer);
+    }
+}
 
 // Five visible tiles per page. Arrow keys cross page boundaries without
 // changing the selected dispatcher ID; Up/Down keep the column where possible.
@@ -108,8 +194,63 @@ pub struct LauncherHandles {
     pub clock_timer: Rc<slint::Timer>,
     pub running: Rc<RefCell<HashSet<String>>>,
     pub available: Rc<Cell<bool>>,
+    pub debug: Rc<DebugLog>,
 }
 impl LauncherHandles {
+    pub fn log_focus(&self, window: &MainWindow) {
+        self.debug.log("LAUNCHER_FOCUS", |fields| {
+            let (section, index) = if window.get_hamburger_focused() {
+                ("hamburger", 0)
+            } else if window.get_grid_view() {
+                ("grid", self.state.get())
+            } else if window.get_widgets_focused() {
+                ("widgets", window.get_widget_focused_index().max(0) as usize)
+            } else {
+                ("apps", self.state.get())
+            };
+            fields.push_str(&format!(" section={section} index={index}"));
+            if section == "grid" || section == "apps" {
+                if let Some(tile) = self.tiles.borrow().get(index) {
+                    fields.push_str(" id=");
+                    fields.push_str(&tile.id);
+                }
+            }
+        });
+    }
+    pub fn log_drawer(&self, window: &MainWindow) {
+        let open = window.get_side_menu_open();
+        if self.debug.drawer_open.replace(open) == open {
+            return;
+        }
+        self.debug.log("LAUNCHER_DRAWER", |fields| {
+            fields.push_str(if open { " open=1" } else { " open=0" });
+        });
+        self.debug.log("LAUNCHER_ANIM", |fields| {
+            fields.push_str(if open {
+                " intent=drawer_open"
+            } else {
+                " intent=drawer_close"
+            });
+        });
+    }
+    fn log_menu_open(&self) {
+        self.debug.log("LAUNCHER_ACTION", |fields| {
+            fields.push_str(" op=menu_open");
+            if let Some(tile) = self.tiles.borrow().get(self.state.get()) {
+                fields.push_str(" id=");
+                fields.push_str(&tile.id);
+            }
+        });
+    }
+    fn focus_key(&self, window: &MainWindow) -> (bool, bool, bool, usize, i32) {
+        (
+            window.get_hamburger_focused(),
+            window.get_grid_view(),
+            window.get_widgets_focused(),
+            self.state.get(),
+            window.get_widget_focused_index(),
+        )
+    }
     pub fn cancel_hold(&self, window: &MainWindow) {
         self.held.set(false);
         self.hold_fired.set(false);
@@ -142,7 +283,8 @@ impl LauncherHandles {
         window.set_grid_scroll_row(scroll as i32);
     }
     pub fn enter_grid(&self, window: &MainWindow) {
-        if !window.get_grid_view() {
+        let was_grid = window.get_grid_view();
+        if !was_grid {
             if window.get_widgets_focused() {
                 self.home_section.set(HomeSection::Widgets);
             } else {
@@ -158,13 +300,28 @@ impl LauncherHandles {
         self.state.set(next);
         window.set_focused_index(next as i32);
         self.sync_grid_scroll(window, next, count);
+        if !was_grid {
+            self.debug
+                .log("LAUNCHER_VIEW", |fields| fields.push_str(" view=grid"));
+            self.debug.log("LAUNCHER_ANIM", |fields| {
+                fields.push_str(" intent=grid_open")
+            });
+        }
     }
     pub fn exit_grid_to_home(&self, window: &MainWindow) {
-        if window.get_grid_view() {
+        let was_grid = window.get_grid_view();
+        if was_grid {
             self.grid_last_focus.set(self.state.get());
             window.set_grid_view(false);
         }
         self.restore_home_focus(window);
+        if was_grid {
+            self.debug
+                .log("LAUNCHER_VIEW", |fields| fields.push_str(" view=home"));
+            self.debug.log("LAUNCHER_ANIM", |fields| {
+                fields.push_str(" intent=grid_close")
+            });
+        }
     }
     pub fn apply(&self, window: &MainWindow, update: Update) {
         match update {
@@ -211,6 +368,7 @@ impl LauncherHandles {
                 window.set_menu_items(menu_model(&[]));
                 window.set_side_menu_open(false);
                 window.set_hamburger_focused(false);
+                self.log_drawer(window);
             }
             Update::Running(running) => *self.running.borrow_mut() = running,
             Update::Unavailable => {
@@ -241,6 +399,7 @@ fn queue(
     sender: &SyncSender<Command>,
     window: &MainWindow,
     toast: &Rc<slint::Timer>,
+    debug: &DebugLog,
     op: Operation,
     id: &str,
 ) {
@@ -255,6 +414,9 @@ fn queue(
             id
         );
     }
+    debug.log("LAUNCHER_ACTION", |fields| {
+        fields.push_str(&format!(" op={} id={id}", format!("{op:?}").to_lowercase()));
+    });
     if op == Operation::Launch {
         window.set_mode(MODE_LAUNCHING);
     }
@@ -276,6 +438,7 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
         clock_timer: Rc::new(slint::Timer::default()),
         running: Rc::new(RefCell::new(HashSet::new())),
         available: Rc::new(Cell::new(false)),
+        debug: Rc::new(DebugLog::new()),
     });
     window.set_tiles(handles.views.clone().into());
     window.set_clock_text(local_time_text().into());
@@ -304,7 +467,9 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
     {
         let h = handles.clone();
         let weak = window.as_weak();
-        window.on_move_focus(move |direction| {
+        let before_after = h.clone();
+        let focus_weak = window.as_weak();
+        let move_focus = move |direction: i32| {
             let Some(w) = weak.upgrade() else {
                 return;
             };
@@ -411,6 +576,16 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                     }
                 }
             }
+        };
+        window.on_move_focus(move |direction| {
+            let Some(w) = focus_weak.upgrade() else {
+                return;
+            };
+            let before = before_after.focus_key(&w);
+            move_focus(direction);
+            if before_after.focus_key(&w) != before {
+                before_after.log_focus(&w);
+            }
         });
     }
     let activate = {
@@ -429,7 +604,14 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                 return;
             }
             if let Some(tile) = h.tiles.borrow().get(index) {
-                queue(&sender, &w, &h.toast_timer, Operation::Launch, &tile.id);
+                queue(
+                    &sender,
+                    &w,
+                    &h.toast_timer,
+                    &h.debug,
+                    Operation::Launch,
+                    &tile.id,
+                );
             }
         }
     };
@@ -495,6 +677,7 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                     h.home_apps_last_focus.set(index);
                 }
                 w.set_focused_index(index as i32);
+                h.log_focus(&w);
             }
         });
     }
@@ -554,6 +737,7 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                     h.home_apps_last_focus.set(next);
                 }
                 w.set_focused_index(next as i32);
+                h.log_focus(&w);
             }
         });
     }
@@ -581,6 +765,8 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                 w.set_side_menu_open(false);
                 w.set_menu_items(menu_model(&["Start", "Activate", "Stop", "Status"]));
                 w.set_menu_selected(0);
+                h.log_focus(&w);
+                h.log_menu_open();
             }
         });
     }
@@ -611,6 +797,9 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                     "Stopped"
                 };
                 show_toast(&w, &h.toast_timer, &format!("{}: {status}", tile.label));
+                h.debug.log("LAUNCHER_ACTION", |fields| {
+                    fields.push_str(&format!(" op=status id={}", tile.id));
+                });
                 return;
             }
             if !h.available.get() {
@@ -623,7 +812,7 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                 2 => Operation::Stop,
                 _ => return,
             };
-            queue(&sender, &w, &h.toast_timer, op, &tile.id);
+            queue(&sender, &w, &h.toast_timer, &h.debug, op, &tile.id);
         });
     }
     {
@@ -639,7 +828,9 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                     w.set_menu_items(menu_model(&[]));
                 } else if w.get_grid_view() {
                     h.exit_grid_to_home(&w);
+                    h.log_focus(&w);
                 }
+                h.log_drawer(&w);
             }
         });
     }
@@ -654,6 +845,8 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                 w.set_menu_items(menu_model(&[]));
                 w.set_hamburger_focused(false);
                 h.exit_grid_to_home(&w);
+                h.log_focus(&w);
+                h.log_drawer(&w);
             }
         });
     }
@@ -672,11 +865,21 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                         if !h.tiles.borrow().is_empty() {
                             w.set_menu_items(menu_model(&["Start", "Activate", "Stop", "Status"]));
                             w.set_menu_selected(0);
+                            h.log_menu_open();
                         }
                     }
                 }
             },
         );
+    }
+    {
+        let h = handles.clone();
+        let weak = window.as_weak();
+        window.on_key_debug(move |_kind| {
+            if let Some(w) = weak.upgrade() {
+                h.log_drawer(&w);
+            }
+        });
     }
     {
         let h = handles.clone();
@@ -689,12 +892,15 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
                     0 => {
                         w.set_hamburger_focused(false);
                         h.exit_grid_to_home(&w);
+                        h.log_focus(&w);
                     }
                     1 => {
                         h.enter_grid(&w);
+                        h.log_focus(&w);
                     }
                     _ => {}
                 }
+                h.log_drawer(&w);
             }
         });
     }

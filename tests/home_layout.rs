@@ -2405,5 +2405,131 @@ fn figma_home_catalog_menu_and_geometry() {
         assert_eq!(released_hits.get(), 0, "{name}: ok-released");
     }
 
+    assert_debug_lines(window.as_ref(), &ui);
+
     println!("FIGMA_HOME_LAYOUT PASS 1920x1080 3840x2160");
+}
+
+fn debug_catalog() -> Vec<albox_launcher::model::Tile> {
+    catalog_tiles(&serde_json::json!([
+        {"id":"com.albox.app.a","name":"App A"},
+        {"id":"com.albox.app.b","name":"App B"},
+        {"id":"com.albox.app.c","name":"App C"},
+        {"id":"com.albox.app.d","name":"App D"},
+        {"id":"com.albox.app.e","name":"App E"},
+        {"id":"com.albox.app.f","name":"App F"},
+        {"id":"com.albox.app.g","name":"App G"}
+    ]))
+    .unwrap()
+}
+
+fn debug_reset(ui: &MainWindow) {
+    ui.set_side_menu_open(false);
+    ui.set_hamburger_focused(false);
+    ui.set_widgets_focused(false);
+    ui.set_menu_items(slint::ModelRc::default());
+    ui.set_grid_view(false);
+    ui.set_focused_index(0);
+    ui.set_mode(0);
+}
+
+/// Debug-level lines (albox-ipc debuglog): nothing is logged and no idle timer
+/// exists while the log is absent; with it enabled the lines come in order.
+fn assert_debug_lines(window: &MinimalSoftwareWindow, ui: &MainWindow) {
+    let enabled = Rc::new(std::cell::Cell::new(false));
+    let lines = Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    controller::set_debug_sink(Some(controller::DebugSink {
+        enabled: enabled.clone(),
+        lines: lines.clone(),
+    }));
+
+    // Absent file: same key flow, nothing logged, no slint::Timer constructed.
+    debug_reset(ui);
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Command>(16);
+    let handles = controller::wire_window(ui, tx);
+    handles.apply(
+        ui,
+        Update::Snapshot {
+            tiles: debug_catalog(),
+            running: HashSet::new(),
+        },
+    );
+    for k in [Key::DownArrow, Key::DownArrow, Key::Return] {
+        key(window, k);
+        release(window, k);
+    }
+    key(window, Key::Menu);
+    release(window, Key::Menu);
+    advance(1000);
+    assert!(lines.borrow().is_empty(), "absent log wrote {:?}", lines);
+    assert!(
+        !handles.debug.idle_timer_created(),
+        "idle timer constructed while the log is absent"
+    );
+    assert!(matches!(rx.try_recv(), Ok(c) if c.op == Operation::Launch));
+
+    // Enabled: Down, Down, Enter produces the ordered lines.
+    enabled.set(true);
+    debug_reset(ui);
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Command>(16);
+    let handles = controller::wire_window(ui, tx);
+    handles.apply(
+        ui,
+        Update::Snapshot {
+            tiles: debug_catalog(),
+            running: HashSet::new(),
+        },
+    );
+    lines.borrow_mut().clear();
+    assert!(
+        !handles.debug.idle_timer_created(),
+        "timer before any event"
+    );
+    for k in [Key::DownArrow, Key::DownArrow, Key::Return] {
+        key(window, k);
+        release(window, k);
+    }
+    assert_eq!(
+        *lines.borrow(),
+        vec![
+            "LAUNCHER_VIEW view=grid",
+            "LAUNCHER_ANIM intent=grid_open",
+            "LAUNCHER_FOCUS section=grid index=0 id=com.albox.app.a",
+            "LAUNCHER_FOCUS section=grid index=5 id=com.albox.app.f",
+            "LAUNCHER_ACTION op=launch id=com.albox.app.f",
+        ]
+    );
+    assert!(matches!(rx.try_recv(), Ok(c) if c.op == Operation::Launch));
+    assert!(handles.debug.idle_timer_created());
+    advance(449);
+    assert_eq!(lines.borrow().len(), 5, "idle fired before 450 ms");
+    advance(2);
+    assert_eq!(
+        lines.borrow().last().map(String::as_str),
+        Some("LAUNCHER_IDLE after=LAUNCHER_ACTION")
+    );
+    advance(2000);
+    assert_eq!(lines.borrow().len(), 6, "idle is single-shot");
+
+    // Drawer: Menu opens, Escape closes; idle restarts per logged event.
+    lines.borrow_mut().clear();
+    key(window, Key::Menu);
+    release(window, Key::Menu);
+    key(window, Key::Escape);
+    release(window, Key::Escape);
+    assert_eq!(
+        *lines.borrow(),
+        vec![
+            "LAUNCHER_DRAWER open=1",
+            "LAUNCHER_ANIM intent=drawer_open",
+            "LAUNCHER_DRAWER open=0",
+            "LAUNCHER_ANIM intent=drawer_close",
+        ]
+    );
+    advance(500);
+    assert_eq!(
+        lines.borrow().last().map(String::as_str),
+        Some("LAUNCHER_IDLE after=LAUNCHER_ANIM")
+    );
+    controller::set_debug_sink(None);
 }
