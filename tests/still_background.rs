@@ -1,6 +1,8 @@
 #![cfg(feature = "renderer-software")]
 use albox_launcher::{MainWindow, TileView};
-use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+use slint::platform::software_renderer::{
+    MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType,
+};
 use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, ModelRc, VecModel};
 use std::cell::Cell;
@@ -32,6 +34,10 @@ fn advance(delta: u64) {
 }
 
 fn home() -> (Rc<MinimalSoftwareWindow>, MainWindow) {
+    home_sized_after(0)
+}
+
+fn home_sized_after(delay: u64) -> (Rc<MinimalSoftwareWindow>, MainWindow) {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
     slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).unwrap();
     let ui = MainWindow::new().unwrap();
@@ -42,21 +48,31 @@ fn home() -> (Rc<MinimalSoftwareWindow>, MainWindow) {
         })
         .collect();
     ui.set_tiles(ModelRc::new(VecModel::from(tiles)));
+    advance(delay);
     window.set_size(slint::PhysicalSize::new(WIDTH, HEIGHT));
     ui.show().unwrap();
     advance(400);
     (window, ui)
 }
 
+fn blank() -> Vec<PremultipliedRgbaColor> {
+    vec![PremultipliedRgbaColor::default(); (WIDTH * HEIGHT) as usize]
+}
+
+fn same(a: &[PremultipliedRgbaColor], b: &[PremultipliedRgbaColor]) -> bool {
+    let bytes = |p: &PremultipliedRgbaColor| [p.red, p.green, p.blue, p.alpha];
+    a.iter().map(bytes).eq(b.iter().map(bytes))
+}
+
 /// Right edge of the area the frame repainted, if a frame was due.
 fn draw(window: &MinimalSoftwareWindow) -> Option<f32> {
-    let mut pixels = vec![
-        slint::platform::software_renderer::PremultipliedRgbaColor::default();
-        (WIDTH * HEIGHT) as usize
-    ];
+    draw_into(window, &mut blank())
+}
+
+fn draw_into(window: &MinimalSoftwareWindow, pixels: &mut [PremultipliedRgbaColor]) -> Option<f32> {
     let mut right = None;
     window.draw_if_needed(|renderer| {
-        let region = renderer.render(&mut pixels, WIDTH as usize);
+        let region = renderer.render(pixels, WIDTH as usize);
         right =
             Some(region.bounding_box_origin().x as f32 + region.bounding_box_size().width as f32);
     });
@@ -115,4 +131,23 @@ fn hidden_grid_tile_takes_no_click() {
     draw(&window);
     click(&ui);
     assert_eq!(clicks.get(), 1);
+}
+
+#[test]
+fn grid_layers_are_prepared_unseen_below_the_first_frame() {
+    // A slow start: the window gets its size long after it was created.
+    let (window, _ui) = home_sized_after(3000);
+    let mut pixels = blank();
+    draw_into(&window, &mut pixels).expect("no first frame");
+    let first = pixels.clone();
+    advance(500);
+    assert_eq!(draw_into(&window, &mut pixels), None, "hidden too early");
+    advance(600);
+    let right = draw_into(&window, &mut pixels).expect("no moving copy was hidden");
+    assert!(right > WIDTH as f32 / 2.0, "only drew up to {right}");
+    assert!(same(&pixels, &first), "the moving copy shows through home");
+    for _ in 0..5 {
+        advance(1000);
+        assert_eq!(draw_into(&window, &mut pixels), None, "home is not idle");
+    }
 }
