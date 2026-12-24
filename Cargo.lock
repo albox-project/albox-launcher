@@ -626,7 +626,8 @@ dependencies = [
 [[package]]
 name = "const-field-offset"
 version = "0.2.1"
-source = "git+https://github.com/sg-project/slint?rev=6ad7b01768df168db6ae7d2ae76fcdae76db9200#6ad7b01768df168db6ae7d2ae76fcdae76db9200"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d535c69e75b4e3c69e17205b5b37a91936c54086cecd339b70071500786acb9c"
 dependencies = [
  "const-field-offset-macro",
  "field-offset",
@@ -635,7 +636,8 @@ dependencies = [
 [[package]]
 name = "const-field-offset-macro"
 version = "0.2.1"
-source = "git+https://github.com/sg-project/slint?rev=6ad7b01768df168db6ae7d2ae76fcdae76db9200#6ad7b01768df168db6ae7d2ae76fcdae76db9200"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "93d5848843a221ac268cfdd6bfd14e68d5d3dfa79d52c880aafab93f9517fb74"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1478,7 +1480,8 @@ checksum = "48ce8546b993eaf241d69ded33b1be6d205dd9857ec879d9d18bd05d3676e144"
 [[package]]
 name = "i-slint-backend-linuxkms"
 version = "1.19.1"
-source = "git+https://github.com/sg-project/slint?rev=6ad7b01768df168db6ae7d2ae76fcdae76db9200#6ad7b01768df168db6ae7d2ae76fcdae76db9200"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d422c55c4b1b564d5622edfbb99036a68b558dbfee3f48257cc11c6cd4ba105"
 dependencies = [
  "bytemuck",
  "calloop 0.14.5",
@@ -1492,43 +1495,19 @@ dependencies = [
  "i-slint-renderer-femtovg",
  "i-slint-renderer-software",
  "memmap2",
- "nix 0.31.4",
+ "nix",
  "pkg-config",
  "raw-window-handle",
 ]
 
 [[package]]
-name = "i-slint-backend-linuxsgc"
-version = "1.19.1"
-source = "git+https://github.com/sg-project/slint?rev=6ad7b01768df168db6ae7d2ae76fcdae76db9200#6ad7b01768df168db6ae7d2ae76fcdae76db9200"
-dependencies = [
- "bytemuck",
- "calloop 0.14.5",
- "cfg_aliases",
- "drm",
- "fontique",
- "gbm",
- "glutin",
- "i-slint-common",
- "i-slint-core",
- "i-slint-renderer-femtovg",
- "i-slint-renderer-software",
- "input",
- "libsgc-rs",
- "memmap2",
- "nix 0.31.4",
- "raw-window-handle",
- "xkbcommon",
-]
-
-[[package]]
 name = "i-slint-backend-selector"
 version = "1.19.1"
-source = "git+https://github.com/sg-project/slint?rev=6ad7b01768df168db6ae7d2ae76fcdae76db9200#6ad7b01768df168db6ae7d2ae76fcdae76db9200"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "413d6a72d11da38259d1b53c6a32b60dbf820aef6b95d73fc236bdf76bdae316"
 dependencies = [
  "cfg_aliases",
  "i-slint-backend-linuxkms",
- "i-slint-backend-linuxsgc",
  "i-slint-backend-testing",
  "i-slint-backend-winit",
  "i-slint-common",
@@ -1540,7 +1519,8 @@ dependencies = [
 [[package]]
 name = "i-slint-backend-testing"
 version = "1.19.1"
-source = "git+https://github.com/sg-project/slint?rev=6ad7b01768df168db6ae7d2ae76fcdae76db9200#6ad7b01768df168db6ae7d2ae76fcdae76db9200"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "930e2c0fc1722c5e14b5dca9ac3e1f11e7cf60f5f8ba50bc208b0671cebcdbe2"
 dependencies = [
  "cfg_aliases",
  "i-slint-common",
@@ -1552,7 +1532,8 @@ dependencies = [
 [[package]]
 name = "i-slint-backend-winit"
 version = "1.19.1"
-source = "git+https://github.com/sg-project/slint?rev=6ad7b01768df168db6ae7d2ae76fcdae76db9200#6ad7b01768df168db6ae7d2ae76fcdae76db9200"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d170c0918bd38f3afd3dcced2056f8741b8652867ab2554d58a47ad870eab09"
 dependencies = [
  "arboard",
  "block2 0.6.2",
@@ -1596,7 +1577,8 @@ dependencies = [
 [[package]]
 name = "i-slint-common"
 version = "1.19.1"
-source = "git+https://github.com/sg-project/slint?rev=6ad7b01768df168db6ae7d2ae76fcdae76db9200#6ad7b01768df168db6ae7d2ae76fcdae76db9200"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "676891b286d16a92564780d48b8890f2eca3a49f02b5ecdaa0201e84cb9c10b0"
 dependencies = [
  "derive_more",
  "euclid",
@@ -1614,7 +1596,8 @@ dependencies = [
 [[package]]
 name = "i-slint-compiler"
 version = "1.19.1"
-source = "git+https://github.com/sg-project/slint?rev=6ad7b01768df168db6ae7d2ae76fcdae76db9200#6ad7b01768df168db6ae7d2ae76fcdae76db9200"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1667da24d1930e9f28e41a987e74611c6c923598d7c67a338ed585ad8b43a900"
 dependencies = [
  "annotate-snippets",
  "by_address",
@@ -1652,7 +1635,8 @@ dependencies = [
 [[package]]
 name = "i-slint-core"
 version = "1.19.1"
-source = "git+https://github.com/sg-project/slint?rev=6ad7b01768df168db6ae7d2ae76fcdae76db9200#6ad7b01768df168db6ae7d2ae76fcdae76db9200"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8764dedbc051cd5813c320dfe91e0c5be99169f171e1385c6fc183ae7e1b90ba"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
@@ -1703,7 +1687,8 @@ dependencies = [
 [[package]]
 name = "i-slint-core-macros"
 version = "1.19.1"
-source = "git+https://github.com/sg-project/slint?rev=6ad7b01768df168db6ae7d2ae76fcdae76db9200#6ad7b01768df168db6ae7d2ae76fcdae76db9200"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3321045008b1322dec5101fb5de8ebd32b28862ebefe4ef65ab30b6096e09ac"
 dependencies = [
  "quote",
  "serde_json",
@@ -1713,7 +1698,8 @@ dependencies = [
 [[package]]
 name = "i-slint-renderer-femtovg"
 version = "1.19.1"
-source = "git+https://github.com/sg-project/slint?rev=6ad7b01768df168db6ae7d2ae76fcdae76db9200#6ad7b01768df168db6ae7d2ae76fcdae76db9200"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f4efddbd0a02cc8f0ea1b9bb308e3ec7fe2feefdcf1bc43fb17d450e8285573"
 dependencies = [
  "const-field-offset",
  "femtovg",
@@ -1732,7 +1718,8 @@ dependencies = [
 [[package]]
 name = "i-slint-renderer-skia"
 version = "1.19.1"
-source = "git+https://github.com/sg-project/slint?rev=6ad7b01768df168db6ae7d2ae76fcdae76db9200#6ad7b01768df168db6ae7d2ae76fcdae76db9200"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8cfe63a57dc99c4a502b5cd805458380a98bcd30c80b21260d40597026fea11b"
 dependencies = [
  "bytemuck",
  "cfg_aliases",
@@ -1769,7 +1756,8 @@ dependencies = [
 [[package]]
 name = "i-slint-renderer-software"
 version = "1.19.1"
-source = "git+https://github.com/sg-project/slint?rev=6ad7b01768df168db6ae7d2ae76fcdae76db9200#6ad7b01768df168db6ae7d2ae76fcdae76db9200"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ec483856c0dc16a6ad3d9048162231db2e018a389625967ce975ad8025d9b33"
 dependencies = [
  "bytemuck",
  "clru",
@@ -2048,23 +2036,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "input"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f9793345a65d71317763a33066b5d8351f8760dde8d4930fe9e39b5f14a7959d"
-dependencies = [
- "bitflags 2.13.2",
- "input-sys",
- "libc",
-]
-
-[[package]]
-name = "input-sys"
-version = "1.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "36eee07d8e02bd95bf52b2e642cf13d33701b94c6e4b04fbf1d1fb07e9cb19e7"
-
-[[package]]
 name = "itertools"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2227,18 +2198,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "libsgc-rs"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2535bb5608b020330246a98bbe5d5d1641551034c3e69d85e23e385ccdd3e66"
-dependencies = [
- "libc",
- "sendfd",
- "simple-graphics-protocol",
- "thiserror 1.0.69",
-]
-
-[[package]]
 name = "linebender_resource_handle"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2381,17 +2340,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mio"
-version = "1.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20521a903f02b0a573cd6840e9d0a5a0cc043d361fe924092cd70f8556cc9c4a"
-dependencies = [
- "libc",
- "wasi",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "moxcms"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2491,19 +2439,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
 dependencies = [
  "jni-sys 0.3.1",
-]
-
-[[package]]
-name = "nix"
-version = "0.29.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71e2746dc3a24dd78b3cfcb7be93368c6de9963d30f43a6a73998a9cf4b17b46"
-dependencies = [
- "bitflags 2.13.2",
- "cfg-if",
- "cfg_aliases",
- "libc",
- "memoffset",
 ]
 
 [[package]]
@@ -3389,25 +3324,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rmp"
-version = "0.8.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ba8be72d372b2c9b35542551678538b562e7cf86c3315773cae48dfbfe7790c"
-dependencies = [
- "num-traits",
-]
-
-[[package]]
-name = "rmp-serde"
-version = "1.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72f81bee8c8ef9b577d1681a70ebbc962c232461e397b22c208c43c04b67a155"
-dependencies = [
- "rmp",
- "serde",
-]
-
-[[package]]
 name = "rowan"
 version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3542,16 +3458,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 
 [[package]]
-name = "sendfd"
-version = "0.4.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c8fa82bbd0ce6c16273ec6c310d3973f8b8f8665ecfe0ca02a49b3ea61b2418c"
-dependencies = [
- "libc",
- "tokio",
-]
-
-[[package]]
 name = "serde"
 version = "1.0.229"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3662,19 +3568,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
-name = "simple-graphics-protocol"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc475d948d783d5b1129f3db7e2a426d1104b95a8f528d1325a8d6b09257ae4d"
-dependencies = [
- "nix 0.29.0",
- "rmp-serde",
- "sendfd",
- "serde",
- "thiserror 1.0.69",
-]
-
-[[package]]
 name = "simplecss"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3736,7 +3629,8 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 [[package]]
 name = "slint"
 version = "1.19.1"
-source = "git+https://github.com/sg-project/slint?rev=6ad7b01768df168db6ae7d2ae76fcdae76db9200#6ad7b01768df168db6ae7d2ae76fcdae76db9200"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1c513481458768be8e3521948c1d00d3b90b6a56df93790a77773c69cbda1a60"
 dependencies = [
  "const-field-offset",
  "i-slint-backend-selector",
@@ -3754,7 +3648,8 @@ dependencies = [
 [[package]]
 name = "slint-build"
 version = "1.19.1"
-source = "git+https://github.com/sg-project/slint?rev=6ad7b01768df168db6ae7d2ae76fcdae76db9200#6ad7b01768df168db6ae7d2ae76fcdae76db9200"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b4f942e3dff10848c7027e465ecdde27297cff5f8db597800d61922e8c083931"
 dependencies = [
  "derive_more",
  "fontique",
@@ -3766,7 +3661,8 @@ dependencies = [
 [[package]]
 name = "slint-macros"
 version = "1.19.1"
-source = "git+https://github.com/sg-project/slint?rev=6ad7b01768df168db6ae7d2ae76fcdae76db9200#6ad7b01768df168db6ae7d2ae76fcdae76db9200"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "100eae657ddb5e10b8f3a5d61ac11ee6c8a9690d832673e89f117f1425259a66"
 dependencies = [
  "i-slint-compiler",
  "proc-macro2",
@@ -3890,16 +3786,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "socket2"
-version = "0.6.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
-dependencies = [
- "libc",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4210,11 +4096,7 @@ version = "1.54.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
 dependencies = [
- "libc",
- "mio",
  "pin-project-lite",
- "socket2",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4497,7 +4379,8 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "vtable"
 version = "0.5.1"
-source = "git+https://github.com/sg-project/slint?rev=6ad7b01768df168db6ae7d2ae76fcdae76db9200#6ad7b01768df168db6ae7d2ae76fcdae76db9200"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b61cfbcacfc3669ee9afb88566e2b5eb7de86ebcf7b81409c3f8a767e0e0e7ce"
 dependencies = [
  "const-field-offset",
  "portable-atomic",
@@ -4508,7 +4391,8 @@ dependencies = [
 [[package]]
 name = "vtable-macro"
 version = "0.5.1"
-source = "git+https://github.com/sg-project/slint?rev=6ad7b01768df168db6ae7d2ae76fcdae76db9200#6ad7b01768df168db6ae7d2ae76fcdae76db9200"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66a8daeaea1a2d710306a00be752bda09b11011e4aa0e816ad768348491a1ab6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4524,12 +4408,6 @@ dependencies = [
  "same-file",
  "winapi-util",
 ]
-
-[[package]]
-name = "wasi"
-version = "0.11.1+wasi-snapshot-preview1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
 name = "wasm-bindgen"
@@ -5251,17 +5129,6 @@ name = "xcursor"
 version = "0.3.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "083a6e8d274c0502e7dc9b37f9bc26fdaf666efc9002c38815ea50d19a179aac"
-
-[[package]]
-name = "xkbcommon"
-version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7a974f48060a14e95705c01f24ad9c3345022f4d97441b8a36beb7ed5c4a02d"
-dependencies = [
- "libc",
- "memmap2",
- "xkeysym",
-]
 
 [[package]]
 name = "xkbcommon-dl"

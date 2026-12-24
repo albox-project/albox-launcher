@@ -7,7 +7,6 @@ build = "build.rs"
 [features]
 default = ["backend-wayland", "renderer-femtovg", "renderer-software"]
 backend-wayland = ["slint/backend-winit-wayland"]
-backend-sgc = ["slint/backend-linuxsgc", "slint/backend-linuxsgc-libinput"]
 renderer-software = ["slint/renderer-software"]
 renderer-femtovg = ["slint/renderer-femtovg"]
 
@@ -16,8 +15,8 @@ libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 albox-ipc = { git = "https://github.com/albox-project/albox-ipc", rev = "54ec144bbad3963bda885c8be28d2de11100377d" }
 serde_json = "1"
-slint = { git = "https://github.com/sg-project/slint", rev = "6ad7b01768df168db6ae7d2ae76fcdae76db9200", default-features = false, features = ["std", "compat-1-18"] }
+slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-18"] }
 
 [build-dependencies]
-slint-build = { git = "https://github.com/sg-project/slint", rev = "6ad7b01768df168db6ae7d2ae76fcdae76db9200" }
+slint-build = "1.19.1"
 

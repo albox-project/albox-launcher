@@ -1,13 +1,13 @@
 # Albox Launcher
 
 A small fullscreen TV home screen written in Rust and Slint for Albox Linux. It
-uses the `linuxsgc` Slint backend to display through simple-graphics-controller.
+runs as a Wayland client of the Albox compositor.
 Installed applications are listed, launched, stopped, and activated through the
 dispatcher IPC broker at `/run/albox/ipc-broker.sock`.
 
 ## Build
 
-The project pins the Slint fork and revision used by the Albox SGC backend.
+The project uses the released upstream Slint from crates.io.
 Build with a Rust toolchain and network access for the initial dependency fetch:
 
 ```sh
