@@ -36,8 +36,9 @@ struct CatalogApp {
 
 pub fn valid_id(id: &str) -> bool {
     id.len() <= 128
-        && id.starts_with("com.albox.app.")
-        && id.len() > "com.albox.app.".len()
+        && id.contains('.')
+        && !id.starts_with('.')
+        && !id.ends_with('.')
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
@@ -135,12 +136,14 @@ mod tests {
             {"id":"com.albox.app.launcher","name":"Launcher"},
             {"id":"com.albox.app.a","name":"Alpha"},
             {"id":"com.albox.app.a","name":"Duplicate"},
+            {"id":"org.example.demo","name":"Vendor"},
+            {"id":"demo","name":"Invalid"},
             {"id":"../escape","name":"Invalid"}
         ]))
         .unwrap();
         assert_eq!(
             tiles.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
-            ["com.albox.app.a", "com.albox.app.z"]
+            ["com.albox.app.a", "com.albox.app.z", "org.example.demo"]
         );
         assert_eq!(tiles[1].icon, "Z");
         assert!(tiles.iter().all(|t| t.icon_path.is_none()));
