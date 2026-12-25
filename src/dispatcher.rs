@@ -105,6 +105,9 @@ fn event(
     position
         .apply(&item)
         .map_err(|_| "dispatcher sequence gap")?;
+    if item.data["type"] == "apps_changed" {
+        return Err("apps changed".into());
+    }
     let id = item.data["id"].as_str().ok_or("event missing id")?;
     match item.data["type"].as_str() {
         Some("started") => {

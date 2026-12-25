@@ -162,6 +162,31 @@ fn fake_broker_controls_failure_reconnect_and_gap() {
         assert_eq!(subscribe.op, "subscribe");
         assert_eq!(subscribe.payload, json!({"epoch":7,"seq":10}));
         reply(&sock, &subscribe, json!({"cursor":{"epoch":7,"seq":10}}));
+        let mut changed = Message::new(
+            Kind::Event,
+            0,
+            "app_state",
+            json!({"epoch":7,"seq":11,"data":{"type":"apps_changed"}}),
+        );
+        changed.from = Some("com.albox.system.dispatcher".into());
+        send_message(
+            &sock,
+            changed,
+            MAX_REPLY_LEN,
+            None,
+            Deadline::after(Duration::from_secs(2)),
+        )
+        .unwrap();
+        let snapshot = receive(&sock);
+        assert_eq!(snapshot.op, "snapshot");
+        reply(
+            &sock,
+            &snapshot,
+            json!({"apps":[{"id":"org.example.vendor","name":"Vendor"}],"running":[],"cursor":{"epoch":7,"seq":11}}),
+        );
+        let subscribe = receive(&sock);
+        assert_eq!(subscribe.op, "subscribe");
+        reply(&sock, &subscribe, json!({"cursor":{"epoch":7,"seq":11}}));
         drop(sock);
         let (sock, _) = listener.accept().unwrap();
         handshake(&sock, 11);
@@ -239,6 +264,13 @@ fn fake_broker_controls_failure_reconnect_and_gap() {
     };
     assert!(running.contains("com.albox.app.second"));
     assert!(matches!(next(&rx), Update::Snapshot { .. }));
+    let Update::Snapshot { tiles, .. } = next(&rx) else {
+        panic!("missing tiles of the changed apps")
+    };
+    assert_eq!(
+        tiles.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+        ["org.example.vendor"]
+    );
     assert!(matches!(next(&rx), Update::Unavailable));
     assert!(matches!(next(&rx), Update::Snapshot { .. }));
     server.join().unwrap();
