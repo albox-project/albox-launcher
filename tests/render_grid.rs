@@ -9,7 +9,9 @@ use slint::ComponentHandle;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+
 static FAKE_TIME_MS: AtomicU64 = AtomicU64::new(0);
+
 struct TestPlatform(Rc<MinimalSoftwareWindow>);
 impl Platform for TestPlatform {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
@@ -19,23 +21,25 @@ impl Platform for TestPlatform {
         Duration::from_millis(FAKE_TIME_MS.load(Ordering::SeqCst))
     }
 }
+
 fn settle() {
     FAKE_TIME_MS.fetch_add(400, Ordering::SeqCst);
     slint::platform::update_timers_and_animations();
 }
+
 #[test]
-fn five_tiles_render_with_solid_focus_without_animation() {
+fn six_tiles_render_with_center_scale_focus_without_resize_animation() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).unwrap();
     let ui = MainWindow::new().unwrap();
     ui.show().unwrap();
-    let tiles: Vec<_> = (0..5)
+    let tiles: Vec<_> = (0..6)
         .map(|i| {
             tile_view(&Tile {
                 id: format!("app-{i}"),
                 label: format!("App {i}"),
                 icon: "X".into(),
-                color: "#ff0000".into(),
+                color: "#2e6da4".into(),
                 kind: TileKind::App,
                 action: TileAction::Builtin,
                 icon_path: None,
@@ -49,30 +53,28 @@ fn five_tiles_render_with_solid_focus_without_animation() {
             !window.has_active_animations(),
             "{w}x{h}: resize started an animation"
         );
-        let _ = ui.get_ring_x();
         ui.set_focused_index(1);
-        let _ = ui.get_ring_x();
         settle();
         let mut pixels = vec![PremultipliedRgbaColor::default(); w * h];
         window.draw_if_needed(|renderer| {
             renderer.render(&mut pixels, w);
         });
         let u = ui.get_u();
-        let x = (ui.get_row_x() + 372.0 * u + 170.0 * u) as usize;
-        let top = (ui.get_row_y() - 14.0 * u) as usize;
-        let ring = (0..14).any(|dy| {
-            let p = pixels[(top + dy) * w + x];
-            p.red > 220 && p.green > 220 && p.blue > 220
-        });
-        assert!(ring, "{w}x{h}: second focus ring not painted");
-        let first_x = (ui.get_row_x() + 170.0 * u) as usize;
+        // Focused tile #1 expands 14u above the rest-state row top (row_y - 14u).
+        let x_focused = (ui.get_row_x() + 304.0 * u + 136.0 * u) as usize;
+        let x_rest = (ui.get_row_x() + 136.0 * u) as usize;
+        let above_row_y = (ui.get_row_y() - 8.0 * u) as usize;
+        let p_focused = pixels[above_row_y * w + x_focused];
+        let p_rest = pixels[above_row_y * w + x_rest];
         assert!(
-            !(0..14).any(|dy| {
-                let p = pixels[(top + dy) * w + first_x];
-                p.red > 220 && p.green > 220 && p.blue > 220
-            }),
-            "{w}x{h}: first tile retained focus ring"
+            p_focused.blue > p_focused.red + 40,
+            "{w}x{h}: focused tile did not scale above rest row: {p_focused:?}"
         );
+        assert!(
+            p_focused.blue > p_rest.blue + 20,
+            "{w}x{h}: unfocused tile unexpectedly extended above row: {p_rest:?}"
+        );
+        assert_eq!(ui.get_columns(), 6);
         assert_eq!(ui.get_page_start(), 0);
     }
 }

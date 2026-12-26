@@ -1,0 +1,64 @@
+import { Theme } from "../theme.slint";
+
+export struct TileView {
+    label: string,
+    icon: string,
+    color: color,
+    image: image,
+    has-icon-image: bool,
+}
+
+export component TileArtwork inherits Rectangle {
+    in property <TileView> data;
+    in property <length> u;
+    in property <bool> focused: false;
+    background: root.data.color;
+    border-radius: root.focused ? 14 * root.u : 12 * root.u;
+    border-width: root.focused ? 1 * root.u : 0;
+    border-color: Theme.hairline-focus;
+    clip: true;
+    if root.data.has-icon-image: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.data.image;
+        image-fit: cover;
+    }
+}
+
+export component Tile inherits Rectangle {
+    in property <TileView> data;
+    in property <length> u;
+    in property <bool> pressed;
+    in property <bool> focused: false;
+    callback hovered();
+    callback clicked();
+    callback scrolled(length);
+    callback context-menu();
+
+    TileArtwork {
+        width: parent.width;
+        height: parent.height;
+        data: root.data;
+        u: root.u;
+        focused: root.focused;
+    }
+    Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.data.label;
+        color: Theme.text;
+        font-size: root.focused ? 26 * root.u : 22 * root.u;
+        font-weight: root.focused ? 600 : 500;
+        overflow: elide;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.move { root.hovered(); }
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right { root.context-menu(); }
+        }
+        scroll-event(event) => { root.scrolled(-event.delta-y); accept }
+        clicked => { root.clicked(); }
+    }
+}

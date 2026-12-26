@@ -3,9 +3,12 @@ compile_error!("Enable either renderer-software or renderer-femtovg");
 
 slint::include_modules!();
 
+pub mod controller;
+pub mod debug;
 pub mod dispatcher;
 pub mod glow;
 pub mod model;
+pub mod navigation;
 
 pub fn tile_view(tile: &model::Tile) -> TileView {
     let digits = tile.color.trim_start_matches('#');

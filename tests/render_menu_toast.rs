@@ -1,4 +1,5 @@
 #![cfg(feature = "renderer-software")]
+use albox_launcher::controller;
 use albox_launcher::dispatcher::{Command, Operation, Update};
 use albox_launcher::model::catalog_tiles;
 use albox_launcher::MainWindow;
@@ -16,10 +17,6 @@ fn settle() {
     slint::platform::update_timers_and_animations();
 }
 
-#[allow(dead_code)]
-mod bin_controller {
-    include!("../src/main.rs");
-}
 struct TestPlatform(Rc<MinimalSoftwareWindow>);
 impl Platform for TestPlatform {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
@@ -37,7 +34,7 @@ fn dispatcher_menu_and_failure_toast() {
     let ui = MainWindow::new().unwrap();
     ui.show().unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel::<Command>(8);
-    let h = bin_controller::wire_window(&ui, tx);
+    let h = controller::wire_window(&ui, tx);
     h.apply(
         &ui,
         Update::Snapshot {
@@ -89,13 +86,13 @@ fn full_notification_queue_preserves_catalog_running_and_control_reply() {
     let ui = MainWindow::new().unwrap();
     ui.show().unwrap();
     let (cmd, _commands) = std::sync::mpsc::sync_channel::<Command>(1);
-    let handles = bin_controller::wire_window(&ui, cmd);
+    let handles = controller::wire_window(&ui, cmd);
     // Capacity one models a stalled UI. The broker worker must wait; it may
     // not silently discard the running update or the control acknowledgement.
     let (updates, receiver) = std::sync::mpsc::sync_channel(1);
     let tiles =
         catalog_tiles(&serde_json::json!([{"id":"com.albox.app.one","name":"One"}])).unwrap();
-    assert!(bin_controller::enqueue_update(
+    assert!(controller::enqueue_update(
         &updates,
         Update::Snapshot {
             tiles,
@@ -103,11 +100,11 @@ fn full_notification_queue_preserves_catalog_running_and_control_reply() {
         }
     ));
     let worker = std::thread::spawn(move || {
-        assert!(bin_controller::enqueue_update(
+        assert!(controller::enqueue_update(
             &updates,
             Update::Running(HashSet::from(["com.albox.app.one".into()]))
         ));
-        assert!(bin_controller::enqueue_update(
+        assert!(controller::enqueue_update(
             &updates,
             Update::Result {
                 op: Operation::Launch,

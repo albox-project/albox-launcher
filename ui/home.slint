@@ -1,63 +1,18 @@
 import { Theme } from "theme.slint";
+import { TileView, Tile } from "components/tile.slint";
+import { MenuButton } from "components/menu_button.slint";
+import { StatusBar } from "components/status_bar.slint";
+import { MediaWidget, EmptyWidgetSlot } from "components/widget_card.slint";
+import { SideMenu } from "components/side_menu.slint";
+import { ContextMenu } from "components/context_menu.slint";
 
-export struct TileView {
-    label: string,
-    icon: string,
-    color: color,
-    image: image,
-    has-icon-image: bool,
-}
-
-component TileArtwork inherits Rectangle {
-    in property <TileView> data;
-    in property <length> u;
-    background: root.data.color;
-    border-radius: 12 * root.u;
-    clip: true;
-    if root.data.has-icon-image: Image {
-        width: parent.width; height: parent.height;
-        source: root.data.image; image-fit: cover;
-    }
-}
-
-component Tile inherits Rectangle {
-    in property <TileView> data;
-    in property <length> u;
-    in property <bool> pressed;
-    callback hovered(); callback clicked(); callback scrolled(length); callback context-menu();
-    TileArtwork { width: parent.width; height: parent.height; data: root.data; u: root.u; }
-    Text {
-        width: parent.width; height: parent.height;
-        text: root.data.label; color: #111111;
-        font-size: 24 * root.u; overflow: elide;
-        horizontal-alignment: center; vertical-alignment: center;
-    }
-    TouchArea {
-        pointer-event(event) => {
-            if event.kind == PointerEventKind.move { root.hovered(); }
-            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right { root.context-menu(); }
-        }
-        scroll-event(event) => { root.scrolled(-event.delta-y); accept }
-        clicked => { root.clicked(); }
-    }
-}
-
-component WidgetCard inherits Rectangle {
-    in property <length> u;
-    in property <string> title;
-    background: #b4b4b480;
-    border-radius: 24 * u;
-    Text {
-        width: parent.width; height: parent.height;
-        text: root.title; color: #111111; font-size: 28 * root.u;
-        horizontal-alignment: center; vertical-alignment: center;
-    }
-}
+export { TileView }
 
 export component MainWindow inherits Window {
     in property <[TileView]> tiles;
     in-out property <int> focused-index: 0;
-    in property <string> clock-text: "12:00";
+    in property <string> clock-text: "9:41";
+    in property <string> date-text: "Sat, Dec 26";
     in property <string> toast: "";
     in-out property <[string]> menu-items: [];
     in-out property <int> menu-selected: 0;
@@ -71,11 +26,12 @@ export component MainWindow inherits Window {
     // Apps-row focus, remembered while the grid is open.
     in property <int> home-anchor: 0;
     property <int> home-index: root.grid-view ? root.home-anchor : root.focused-index;
-    // The five-item page of the apps-row focus.
-    out property <int> page-start: floor(max(0, root.home-index) / 5) * 5;
+
+    // Six-column 4K÷2 geometry in 1920×1080 logical units.
+    out property <int> columns: 6;
+    out property <int> page-start: floor(max(0, root.home-index) / 6) * 6;
     in-out property <int> grid-scroll-row: 0;
     out property <int> grid-visible-rows: 3;
-    out property <int> columns: 5;
     out property <length> u: min(root.width / 1920, root.height / 1080);
     out property <length> canvas-x: (root.width - 1920 * root.u) / 2;
     out property <length> canvas-y: (root.height - 1080 * root.u) / 2;
@@ -84,52 +40,53 @@ export component MainWindow inherits Window {
     property <length> backdrop-y: floor(root.canvas-y / 1phx) * 1phx;
     property <length> backdrop-right: ceil((root.canvas-x + 1920 * root.u) / 1phx) * 1phx;
     property <length> backdrop-bottom: ceil((root.canvas-y + 1080 * root.u) / 1phx) * 1phx;
-    out property <length> tile-width: 340 * root.u;
-    out property <length> tile-pitch: 372 * root.u;
-    out property <length> row-x: root.canvas-x + 46 * root.u;
-    out property <length> row-y: root.canvas-y + 835 * root.u;
-    out property <length> grid-row1-y: root.canvas-y + 173 * root.u;
-    out property <length> grid-row-pitch: 252 * root.u;
-    out property <length> row-width: 4 * root.tile-pitch + root.tile-width;
-    out property <length> row-height: 191 * root.u;
-    out property <length> card-x: root.canvas-x + 46 * root.u;
-    out property <length> card-y: root.canvas-y + 161 * root.u;
-    out property <length> card1-y: root.card-y + 12 * root.u;
-    out property <length> card-pitch: 639 * root.u;
-    out property <length> card-width: 550 * root.u;
-    out property <length> card-height: 550 * root.u;
-    out property <length> status-x: root.canvas-x + 1607 * root.u;
-    out property <length> status-y: root.canvas-y + 43 * root.u;
-    out property <length> status-width: 267 * root.u;
-    out property <length> status-height: 60 * root.u;
-    out property <length> hamburger-x: root.canvas-x + 46 * root.u;
-    out property <length> hamburger-y: root.canvas-y + 43 * root.u;
-    out property <length> hamburger-width: 60 * root.u;
-    out property <length> hamburger-height: 60 * root.u;
+
+    out property <length> tile-width: 272 * root.u;
+    out property <length> tile-pitch: 304 * root.u;
+    out property <length> row-x: root.canvas-x + 64 * root.u;
+    out property <length> row-y: root.canvas-y + 868 * root.u;
+    out property <length> grid-row1-y: root.canvas-y + 192 * root.u;
+    out property <length> grid-row-pitch: 202 * root.u;
+    out property <length> row-width: 5 * root.tile-pitch + root.tile-width;
+    out property <length> row-height: 154 * root.u;
+    // Focused tile expands ~1.18× from its center point (320×182u).
+    out property <length> focused-tile-width: 320 * root.u;
+    out property <length> focused-tile-height: 182 * root.u;
+
+    out property <length> card-x: root.canvas-x + 64 * root.u;
+    out property <length> card-y: root.canvas-y + 160 * root.u;
+    out property <length> card-pitch: 608 * root.u;
+    out property <length> card-width: 576 * root.u;
+    out property <length> card-height: 576 * root.u;
+
+    out property <length> hamburger-x: root.canvas-x + 64 * root.u;
+    out property <length> hamburger-y: root.canvas-y + 44 * root.u;
+    out property <length> hamburger-width: 56 * root.u;
+    out property <length> hamburger-height: 56 * root.u;
+
+    out property <length> status-x: root.canvas-x + 1536 * root.u;
+    out property <length> status-y: root.canvas-y + 44 * root.u;
+    out property <length> status-width: 320 * root.u;
+    out property <length> status-height: 58 * root.u;
+
     out property <length> menu-x: root.canvas-x;
     out property <length> menu-y: root.canvas-y;
-    out property <length> menu-width: 520 * root.u;
+    out property <length> menu-width: 480 * root.u;
     out property <length> menu-height: 1080 * root.u;
 
-    // Motion state. Every animated value is a unit-less float that depends only on
-    // focus, grid and drawer state, never on the window size, so resizing never
-    // starts an animation. Pixel values below are derived and not animated.
-    property <float> ring-hcol: max(0, root.home-index);
-    property <float> ring-gcol: mod(max(0, root.focused-index), 5);
-    property <float> ring-grow: floor(max(0, root.focused-index) / 5);
-    property <float> ring-wk: root.widget-focused-index;
-    property <float> ring-wt: (root.widgets-focused && !root.grid-view) ? 1 : 0;
-    out property <float> ring-opacity: (root.hamburger-focused || (root.tiles.length == 0 && !(root.widgets-focused && !root.grid-view))) ? 0 : 1;
-    animate ring-hcol, ring-gcol, ring-grow, ring-wk, ring-wt, ring-opacity { duration: 200ms; easing: ease-out; }
+    // Motion state: unit-less floats only so resizing never starts an animation.
     out property <float> grid-t: root.grid-view ? 1 : 0;
     animate grid-t { duration: 380ms; easing: ease-in-out; }
     out property <float> drawer-t: root.side-menu-open ? 1 : 0;
     animate drawer-t { duration: 340ms; easing: ease-out; }
     property <float> drawer-from: -1;
+    out property <length> drawer-x: root.menu-x + root.drawer-from * (1 - root.drawer-t) * root.menu-width;
+
+    property <bool> has-focused-tile: !root.hamburger-focused && !(root.widgets-focused && !root.grid-view) && root.tiles.length > 0 && root.focused-index >= 0 && root.focused-index < root.tiles.length;
+    property <bool> has-more-below: root.grid-view && (root.grid-scroll-row + root.grid-visible-rows) * 6 < root.tiles.length;
 
     // From the first frame until one second later, the moving copy of the still home is
     // drawn unseen below the still one, so that the first grid_open finds its layers.
-    // The window has no size before it is shown: the second must not run out by then.
     property <bool> warming: true;
     Timer {
         interval: 1s;
@@ -137,41 +94,23 @@ export component MainWindow inherits Window {
         triggered => { root.warming = false; }
     }
 
-    // Focus ring rectangles in 1920x1080 design units.
-    property <float> home-tile-ring-x: 46 + (root.ring-hcol - root.page-start) * 372 - 14;
-    property <float> home-card-ring-x: 46 + root.ring-wk * 639 - 14;
-    property <float> home-card-ring-y: 161 + 12 * (1 - min(root.ring-wk, 1)) - 14;
-    property <float> home-ring-x: root.home-tile-ring-x + (root.home-card-ring-x - root.home-tile-ring-x) * root.ring-wt;
-    property <float> home-ring-y: (835 - 14) + (root.home-card-ring-y - (835 - 14)) * root.ring-wt;
-    property <float> home-ring-w: (340 + 28) + ((550 + 28) - (340 + 28)) * root.ring-wt;
-    property <float> home-ring-h: (191 + 28) + ((550 + 28) - (191 + 28)) * root.ring-wt;
-    property <float> home-ring-r: 24 + (38 - 24) * root.ring-wt;
-    property <float> grid-ring-x: 46 + root.ring-gcol * 372 - 14;
-    property <float> grid-ring-y: 173 + (root.ring-grow - root.grid-scroll-row) * 252 - 14;
-    out property <length> ring-x: root.canvas-x + (root.home-ring-x + (root.grid-ring-x - root.home-ring-x) * root.grid-t) * root.u;
-    out property <length> ring-y: root.canvas-y + (root.home-ring-y + (root.grid-ring-y - root.home-ring-y) * root.grid-t) * root.u;
-    out property <length> ring-width: (root.home-ring-w + (368 - root.home-ring-w) * root.grid-t) * root.u;
-    out property <length> ring-height: (root.home-ring-h + (219 - root.home-ring-h) * root.grid-t) * root.u;
-    out property <length> ring-radius: (root.home-ring-r + (24 - root.home-ring-r) * root.grid-t) * root.u;
-    out property <length> drawer-x: root.menu-x + root.drawer-from * (1 - root.drawer-t) * root.menu-width;
-
     pure public function tile-in-home(i: int) -> bool {
-        i >= root.page-start && i < root.page-start + 5
+        i >= root.page-start && i < root.page-start + 6
     }
     pure public function tile-in-grid(i: int) -> bool {
-        floor(i / 5) >= root.grid-scroll-row && floor(i / 5) < root.grid-scroll-row + root.grid-visible-rows
+        floor(i / 6) >= root.grid-scroll-row && floor(i / 6) < root.grid-scroll-row + root.grid-visible-rows
     }
     pure public function tile-x(i: int) -> length {
         (root.tile-in-home(i) && root.tile-in-grid(i))
-            ? (root.row-x + (i - root.page-start) * root.tile-pitch) + ((root.row-x + mod(i, 5) * root.tile-pitch) - (root.row-x + (i - root.page-start) * root.tile-pitch)) * root.grid-t
+            ? (root.row-x + (i - root.page-start) * root.tile-pitch) + ((root.row-x + mod(i, 6) * root.tile-pitch) - (root.row-x + (i - root.page-start) * root.tile-pitch)) * root.grid-t
             : root.tile-in-home(i) ? (root.row-x + (i - root.page-start) * root.tile-pitch)
-            : (root.row-x + mod(i, 5) * root.tile-pitch)
+            : (root.row-x + mod(i, 6) * root.tile-pitch)
     }
     pure public function tile-y(i: int) -> length {
         (root.tile-in-home(i) && root.tile-in-grid(i))
-            ? root.row-y + ((root.grid-row1-y + (floor(i / 5) - root.grid-scroll-row) * root.grid-row-pitch) - root.row-y) * root.grid-t
+            ? root.row-y + ((root.grid-row1-y + (floor(i / 6) - root.grid-scroll-row) * root.grid-row-pitch) - root.row-y) * root.grid-t
             : root.tile-in-home(i) ? root.row-y
-            : (root.grid-row1-y + (floor(i / 5) - root.grid-scroll-row) * root.grid-row-pitch)
+            : (root.grid-row1-y + (floor(i / 6) - root.grid-scroll-row) * root.grid-row-pitch)
     }
 
     callback move-focus(int); callback activate(); callback go-back(); callback go-home();
@@ -193,6 +132,7 @@ export component MainWindow inherits Window {
     preferred-width: 1280px; preferred-height: 720px;
     background: Theme.bg;
     forward-focus: key-handler;
+
     key-handler := FocusScope {
         property <bool> return-owned-by-menu: false;
         property <bool> return-owned-by-tile: false;
@@ -308,11 +248,8 @@ export component MainWindow inherits Window {
             accept
         }
     }
-    // The still part of home, twice: a moving copy that fades with the grid, and
-    // over it the still home, one cached layer. A hidden copy keeps its layers, so
-    // neither end of the grid animation has to build one. The wrappers have no size
-    // on purpose: a layer then covers only its children. Keep `visible` outside the
-    // layers, and put nothing in here that changes while the drawer or grid moves.
+
+    // Dual-layer cached static home backdrop (wallpaper + empty widget slots + "Apps" heading).
     for moving in [true, false]: Rectangle {
         x: 0px; y: 0px; width: 0px; height: 0px;
         visible: moving ? root.grid-t > 0 || root.warming : root.grid-t == 0;
@@ -331,87 +268,100 @@ export component MainWindow inherits Window {
                 Image {
                     x: root.canvas-x; y: root.canvas-y;
                     width: 1920 * root.u; height: 1080 * root.u;
-                    source: @image-url("../assets/home-wallpaper.jpg"); image-fit: cover;
+                    source: @image-url("../assets/home-wallpaper.jpg");
+                    image-fit: cover;
                 }
             }
-            for k in 3: Rectangle {
+            for k in 2: EmptyWidgetSlot {
                 visible: !moving || root.grid-t < 1;
-                x: root.card-x + k * root.card-pitch;
-                y: k == 0 ? root.card1-y : root.card-y;
-                width: root.card-width; height: root.card-height;
-                WidgetCard {
-                    x: 0px; y: 0px; width: parent.width; height: parent.height;
-                    opacity: !moving ? 1 : root.grid-t > 0 ? 1 - root.grid-t : 0.5;
-                    u: root.u;
-                    title: k == 0 ? "Widget 1" : k == 1 ? "Widget 2" : "Widget 3";
-                }
+                opacity: !moving ? 1 : root.grid-t > 0 ? 1 - root.grid-t : 0.5;
+                x: root.card-x + (k + 1) * root.card-pitch;
+                y: root.card-y;
+                width: root.card-width;
+                height: root.card-height;
+                u: root.u;
             }
             Text {
                 visible: !moving || root.grid-t < 1;
                 opacity: !moving ? 1 : root.grid-t > 0 ? 1 - root.grid-t : 0.5;
-                x: root.canvas-x + 48 * root.u; y: root.canvas-y + 761 * root.u;
-                text: "Application"; color: Theme.text; font-size: 28 * root.u;
+                x: root.canvas-x + 64 * root.u;
+                y: root.canvas-y + 812 * root.u;
+                text: "Apps";
+                color: Theme.text;
+                font-size: 22 * root.u;
+                font-weight: 600;
             }
         }
     }
-    Rectangle {
-        x: root.hamburger-x; y: root.hamburger-y;
-        width: root.hamburger-width; height: root.hamburger-height;
-        border-radius: 30 * root.u;
-        background: root.hamburger-focused ? #ffffff : #d7d7dacc;
-        for bar in 3: Rectangle {
-            x: (parent.width - 29 * root.u) / 2;
-            y: 21 * root.u + bar * 8 * root.u;
-            width: 29 * root.u; height: 3 * root.u;
-            border-radius: 1.5 * root.u;
-            background: #000000;
-        }
-        TouchArea { clicked => { root.toggle-side-menu(); } }
+
+    // Populated MediaWidget (Slot 1 on Home; only widget slot that accepts focus).
+    MediaWidget {
+        visible: root.grid-t < 1;
+        opacity: 1 - root.grid-t;
+        x: root.card-x;
+        y: root.card-y;
+        width: root.card-width;
+        height: root.card-height;
+        u: root.u;
+        focused: root.widgets-focused && !root.grid-view && root.widget-focused-index == 0;
     }
-    Rectangle {
-        x: root.status-x; y: root.status-y;
-        width: root.status-width; height: root.status-height;
-        border-radius: 20 * root.u; background: #ccccccd9;
-        Path {
-            x: 25 * root.u; y: 15 * root.u;
-            width: 17 * root.u; height: 30 * root.u;
-            viewbox-width: 40.2167; viewbox-height: 63.3333;
-            fill: #000000;
-            commands: "M19 63.3333V39.2667L4.43333 53.8333L0 49.4L17.7333 31.6667L0 13.9333L4.43333 9.5L19 24.0667V0H22.1667L40.2167 18.05L26.6 31.6667L40.2167 45.2833L22.1667 63.3333H19ZM25.3333 24.0667L31.35 18.05L25.3333 12.1917V24.0667ZM25.3333 51.1417L31.35 45.2833L25.3333 39.2667V51.1417Z";
-        }
-        Path {
-            x: 70 * root.u; y: 17 * root.u;
-            width: 36 * root.u; height: 25.5 * root.u;
-            viewbox-width: 76; viewbox-height: 53.8333;
-            fill: #000000;
-            commands: "M38 53.8333C35.7833 53.8333 33.9097 53.0681 32.3792 51.5375C30.8486 50.0069 30.0833 48.1333 30.0833 45.9167C30.0833 43.7 30.8486 41.8264 32.3792 40.2958C33.9097 38.7653 35.7833 38 38 38C40.2167 38 42.0903 38.7653 43.6208 40.2958C45.1514 41.8264 45.9167 43.7 45.9167 45.9167C45.9167 48.1333 45.1514 50.0069 43.6208 51.5375C42.0903 53.0681 40.2167 53.8333 38 53.8333ZM20.1083 35.9417L13.4583 29.1333C16.5722 26.0194 20.2271 23.5521 24.4229 21.7312C28.6188 19.9104 33.1444 19 38 19C42.8556 19 47.3813 19.9236 51.5771 21.7708C55.7729 23.6181 59.4278 26.125 62.5417 29.2917L55.8917 35.9417C53.5694 33.6194 50.8778 31.7986 47.8167 30.4792C44.7556 29.1597 41.4833 28.5 38 28.5C34.5167 28.5 31.2444 29.1597 28.1833 30.4792C25.1222 31.7986 22.4306 33.6194 20.1083 35.9417ZM6.65 22.4833L0 15.8333C4.85556 10.8722 10.5292 6.99306 17.0208 4.19583C23.5125 1.39861 30.5056 0 38 0C45.4944 0 52.4875 1.39861 58.9792 4.19583C65.4708 6.99306 71.1444 10.8722 76 15.8333L69.35 22.4833C65.2861 18.4194 60.5757 15.2396 55.2188 12.9437C49.8618 10.6479 44.1222 9.5 38 9.5C31.8778 9.5 26.1382 10.6479 20.7812 12.9437C15.4243 15.2396 10.7139 18.4194 6.65 22.4833Z";
-        }
-        Rectangle {
-            x: 133 * root.u; y: 8 * root.u;
-            width: 1 * root.u; height: 44 * root.u;
-            background: #605e5d;
-        }
-        Text {
-            x: 161 * root.u;
-            height: parent.height;
-            text: root.clock-text;
-            color: #000000; font-size: 26 * root.u;
-            vertical-alignment: center;
-        }
+
+    // "All apps" heading on Grid view.
+    if root.grid-t > 0: Text {
+        opacity: root.grid-t;
+        x: root.canvas-x + 64 * root.u;
+        y: root.canvas-y + 134 * root.u;
+        text: "All apps";
+        color: Theme.text;
+        font-size: 22 * root.u;
+        font-weight: 600;
     }
+
+    MenuButton {
+        x: root.hamburger-x;
+        y: root.hamburger-y;
+        width: root.hamburger-width;
+        height: root.hamburger-height;
+        u: root.u;
+        focused: root.hamburger-focused;
+        clicked => { root.toggle-side-menu(); }
+    }
+
+    StatusBar {
+        x: root.status-x;
+        y: root.status-y;
+        width: root.status-width;
+        height: root.status-height;
+        u: root.u;
+        clock-text: root.clock-text;
+        date-text: root.date-text;
+    }
+
     if root.tiles.length == 0: Text {
-        x: root.row-x; y: root.grid-view ? root.grid-row1-y : root.row-y; width: root.row-width;
-        text: "No apps available"; color: Theme.text-dim; font-size: 28 * root.u;
+        x: root.row-x;
+        y: root.grid-view ? root.grid-row1-y : root.row-y;
+        width: root.row-width;
+        text: "No apps available";
+        color: Theme.text-dim;
+        font-size: 24 * root.u;
     }
+
+    // Unfocused tiles drawn first so the focused center-scaled tile overlaps cleanly on top.
     for tile[i] in root.tiles: Rectangle {
         visible: (root.tile-in-home(i) && root.grid-t < 1) || (root.tile-in-grid(i) && root.grid-t > 0);
         x: root.tile-x(i);
         y: root.tile-y(i);
-        width: root.tile-width; height: root.row-height;
+        width: root.tile-width;
+        height: root.row-height;
         Tile {
-            x: 0px; y: 0px; width: parent.width; height: parent.height;
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
             opacity: (root.tile-in-home(i) && root.tile-in-grid(i)) ? 1 : root.tile-in-home(i) ? 1 - root.grid-t : root.grid-t;
-            data: tile; u: root.u;
+            data: tile;
+            u: root.u;
+            focused: false;
             pressed: root.pressed;
             hovered => { root.tile-hovered(i); }
             clicked => { root.tile-clicked(i); }
@@ -419,111 +369,104 @@ export component MainWindow inherits Window {
             context-menu => { root.tile-context-menu(i); }
         }
     }
-    Rectangle {
-        x: root.ring-x; y: root.ring-y;
-        width: root.ring-width; height: root.ring-height;
-        border-radius: root.ring-radius; border-width: 8 * root.u;
-        border-color: #FFFFFF;
-        background: transparent;
-        opacity: root.ring-opacity;
-        visible: root.ring-opacity > 0;
-    }
-    if root.toast != "": Rectangle {
-        x: root.canvas-x + 140 * root.u; y: root.canvas-y + 43 * root.u;
-        width: 700 * root.u; height: 60 * root.u;
-        background: Theme.surface; border-radius: 12 * root.u;
-        Text { x: 20 * root.u; height: parent.height; text: root.toast; color: Theme.accent; vertical-alignment: center; }
-    }
-    if root.menu-items.length > 0 && !root.side-menu-open: Rectangle {
-        x: root.grid-view ? (root.row-x + mod(root.focused-index, 5) * root.tile-pitch) : (root.row-x + mod(root.focused-index, 5) * root.tile-pitch);
-        y: root.grid-view ? ((floor(root.focused-index / 5) - root.grid-scroll-row) < 2 ? (root.grid-row1-y + (floor(root.focused-index / 5) - root.grid-scroll-row) * root.grid-row-pitch + root.row-height + 20 * root.u) : (root.grid-row1-y + (floor(root.focused-index / 5) - root.grid-scroll-row) * root.grid-row-pitch - 244 * root.u)) : (root.row-y - 230 * root.u);
-        width: 250 * root.u; height: 224 * root.u;
-        background: Theme.surface; border-radius: 12 * root.u;
-        for item[index] in root.menu-items: Rectangle {
-            y: index * 56 * root.u; width: parent.width; height: 56 * root.u;
-            background: index == root.menu-selected ? Theme.accent : Theme.surface;
-            Text { x: 16 * root.u; height: parent.height; text: item; color: Theme.text; vertical-alignment: center; }
-            TouchArea {
-                pointer-event(event) => { if event.kind == PointerEventKind.move { root.menu-hovered(index); } }
-                clicked => { root.menu-clicked(index); }
-            }
+
+    // Focused tile drawn on top at ~1.18× center-scale (no focus ring).
+    for tile[i] in root.tiles: Rectangle {
+        property <bool> is-active: root.has-focused-tile && i == root.focused-index;
+        visible: self.is-active && ((root.tile-in-home(i) && root.grid-t < 1) || (root.tile-in-grid(i) && root.grid-t > 0));
+        x: root.tile-x(i) - (root.focused-tile-width - root.tile-width) / 2;
+        y: root.tile-y(i) - (root.focused-tile-height - root.row-height) / 2;
+        width: root.focused-tile-width;
+        height: root.focused-tile-height;
+        Tile {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            data: tile;
+            u: root.u;
+            focused: true;
+            pressed: root.pressed;
+            hovered => { root.tile-hovered(i); }
+            clicked => { root.tile-clicked(i); }
+            scrolled(delta) => { root.tile-scrolled(delta); }
+            context-menu => { root.tile-context-menu(i); }
         }
     }
+
+    // Scroll-down affordance pill when more grid rows lie below.
+    if root.has-more-below: Rectangle {
+        x: root.canvas-x + (1920 - 48) / 2 * root.u;
+        y: root.canvas-y + 1012 * root.u;
+        width: 48 * root.u;
+        height: 24 * root.u;
+        border-radius: 12 * root.u;
+        background: #141922b8;
+        border-width: 1 * root.u;
+        border-color: Theme.hairline;
+        Image {
+            x: (parent.width - 16 * root.u) / 2;
+            y: (parent.height - 16 * root.u) / 2;
+            width: 16 * root.u;
+            height: 16 * root.u;
+            source: @image-url("../assets/icons/chevron-down.svg");
+            colorize: Theme.text;
+        }
+    }
+
+    if root.toast != "": Rectangle {
+        x: root.canvas-x + 140 * root.u;
+        y: root.canvas-y + 44 * root.u;
+        width: 700 * root.u;
+        height: 56 * root.u;
+        background: Theme.surface;
+        border-radius: 12 * root.u;
+        border-width: 1 * root.u;
+        border-color: Theme.divider;
+        Text {
+            x: 20 * root.u;
+            height: parent.height;
+            text: root.toast;
+            color: Theme.accent;
+            font-size: 18 * root.u;
+            vertical-alignment: center;
+        }
+    }
+
+    if root.menu-items.length > 0 && !root.side-menu-open: ContextMenu {
+        x: root.row-x + mod(root.focused-index, 6) * root.tile-pitch;
+        y: root.grid-view
+            ? ((floor(root.focused-index / 6) - root.grid-scroll-row) < 2
+                ? (root.grid-row1-y + (floor(root.focused-index / 6) - root.grid-scroll-row) * root.grid-row-pitch + root.row-height + 20 * root.u)
+                : (root.grid-row1-y + (floor(root.focused-index / 6) - root.grid-scroll-row) * root.grid-row-pitch - 244 * root.u))
+            : (root.row-y - 244 * root.u);
+        u: root.u;
+        items: root.menu-items;
+        selected: root.menu-selected;
+        item-hovered(index) => { root.menu-hovered(index); }
+        item-clicked(index) => { root.menu-clicked(index); }
+    }
+
     if root.side-menu-open: TouchArea {
-        x: root.canvas-x + 520 * root.u; y: root.canvas-y;
-        width: 1400 * root.u; height: 1080 * root.u;
+        x: root.canvas-x + root.menu-width;
+        y: root.canvas-y;
+        width: 1920 * root.u - root.menu-width;
+        height: 1080 * root.u;
         pointer-event(event) => {
             if event.kind == PointerEventKind.down || event.kind == PointerEventKind.move { }
         }
         scroll-event(event) => { accept }
     }
-    Rectangle {
+
+    SideMenu {
         visible: root.drawer-t > 0;
-        x: root.drawer-x; y: root.menu-y;
-        width: root.menu-width; height: root.menu-height;
-        background: #161e2b;
-        TouchArea {
-            enabled: root.side-menu-open;
-            pointer-event(event) => {
-                if event.kind == PointerEventKind.down || event.kind == PointerEventKind.move { }
-            }
-            scroll-event(event) => { accept }
-        }
-        Text {
-            x: 45 * root.u; y: 45 * root.u;
-            text: "BROWSE"; color: #91a8b8; font-size: 14 * root.u;
-        }
-        Text {
-            x: 47 * root.u; y: 66 * root.u;
-            text: "Menu"; color: #f6fafc; font-size: 36 * root.u;
-        }
-        Text {
-            x: 45 * root.u; y: 112 * root.u;
-            text: "Choose a section"; color: #afbbc7; font-size: 16 * root.u;
-        }
-        Rectangle {
-            x: 430 * root.u; y: 64 * root.u;
-            width: 46 * root.u; height: 46 * root.u;
-            border-radius: 9 * root.u; background: #26364a;
-            Path {
-                x: 16 * root.u; y: 16 * root.u;
-                width: 14 * root.u; height: 14 * root.u;
-                viewbox-width: 14; viewbox-height: 14;
-                stroke: #ffffff; stroke-width: 2 * root.u;
-                commands: "M 0 0 L 14 14 M 14 0 L 0 14";
-            }
-            TouchArea { clicked => { root.side-menu-open = false; root.key-debug("drawer"); } }
-        }
-        Rectangle {
-            x: 44 * root.u; y: 144 * root.u;
-            width: 432 * root.u; height: 1 * root.u;
-            background: #37485a;
-        }
-        for k in 4: Rectangle {
-            x: 44 * root.u; y: (163 + k * 77) * root.u;
-            width: 432 * root.u; height: 68 * root.u;
-            border-radius: 7 * root.u;
-            background: k == root.menu-selected ? #224559 : #00000000;
-            border-width: k == root.menu-selected ? 1 * root.u : 0;
-            border-color: k == root.menu-selected ? #75c3e2 : #00000000;
-            if k == root.menu-selected: Rectangle {
-                x: 13 * root.u; y: 21 * root.u;
-                width: 4 * root.u; height: 26 * root.u;
-                border-radius: 2 * root.u;
-                background: #8ddbf3;
-            }
-            Text {
-                x: 31 * root.u; height: parent.height;
-                text: k == 0 ? "Home" : k == 1 ? "Apps" : k == 2 ? "Widgets" : "Settings";
-                color: k == root.menu-selected ? #f7fbfd : #d1dbe3;
-                font-size: 26 * root.u; vertical-alignment: center;
-            }
-            TouchArea { clicked => { root.side-menu-clicked(k); } }
-        }
-        Text {
-            x: 45 * root.u; y: 1020 * root.u;
-            text: "Press M or choose \u{00d7} to close";
-            color: #9eacb8; font-size: 15 * root.u;
-        }
+        x: root.drawer-x;
+        y: root.menu-y;
+        width: root.menu-width;
+        height: root.menu-height;
+        u: root.u;
+        interactive: root.side-menu-open;
+        selected: root.menu-selected;
+        item-clicked(k) => { root.side-menu-clicked(k); }
     }
 }

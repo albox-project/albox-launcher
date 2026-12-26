@@ -2,11 +2,7 @@
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-#[allow(dead_code)]
-mod controller {
-    include!("../src/main.rs");
-}
-use controller::{FrameStats, FRAME_FLAG_REFRESH};
+use albox_launcher::debug::{FrameStats, FRAME_FLAG_REFRESH};
 
 fn at(base: Instant, millis: u64) -> Instant {
     base + Duration::from_millis(millis)

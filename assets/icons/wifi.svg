@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="96" height="96" viewBox="0 0 96 96"><defs><clipPath id="clip0" clipPathUnits="userSpaceOnUse">
+	<rect transform="translate(-960 -492)" x="960" y="492" width="96" height="96"/>
+</clipPath></defs><g clip-path="url(#clip0)">
+	<path fill="none" stroke="#F4F6FA" stroke-width="8" stroke-linecap="round" stroke-miterlimit="4" transform="translate(-960 -492)" d="M974 525.59998C993 506.60001 1023 506.60001 1042 525.59998"/>
+	<path fill="none" stroke="#F4F6FA" stroke-width="8" stroke-linecap="round" stroke-miterlimit="4" transform="translate(-960 -492)" d="M986 541.59998C998 529.59998 1018 529.59998 1030 541.59998"/>
+	<ellipse fill="#F4F6FA" transform="translate(-960 -492)" cx="1008" cy="561.59998" rx="7" ry="7"/>
+</g></svg>

@@ -1,4 +1,5 @@
 #![cfg(feature = "renderer-software")]
+use albox_launcher::controller;
 use albox_launcher::dispatcher::{Command, Update};
 use albox_launcher::model::{Tile, TileAction, TileKind};
 use albox_launcher::MainWindow;
@@ -12,10 +13,6 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 static FAKE_TIME_MS: AtomicU64 = AtomicU64::new(0);
-#[allow(dead_code)]
-mod controller {
-    include!("../src/main.rs");
-}
 struct TestPlatform(Rc<MinimalSoftwareWindow>);
 impl Platform for TestPlatform {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
@@ -56,15 +53,12 @@ fn fourteen_tiles_page_and_resize_without_losing_focus() {
         },
     );
     for _ in 0..7 {
-        let _ = ui.get_ring_x();
         window.dispatch_event(WindowEvent::KeyPressed {
             text: Key::RightArrow.into(),
         });
     }
-    let _ = ui.get_ring_x();
     assert_eq!(ui.get_focused_index(), 7);
     settle();
-    let _ = ui.get_ring_x();
     for (w, h) in [
         (1920usize, 1080usize),
         (1720, 1440),
@@ -76,7 +70,7 @@ fn fourteen_tiles_page_and_resize_without_losing_focus() {
             !window.has_active_animations(),
             "{w}x{h}: resize started an animation"
         );
-        assert_eq!(ui.get_page_start(), 5);
+        assert_eq!(ui.get_page_start(), 6);
         assert_eq!(ui.get_focused_index(), 7);
         assert!(ui.get_row_x() + ui.get_row_width() <= w as f32 + 0.1);
         let mut pixels = vec![PremultipliedRgbaColor::default(); w * h];
@@ -84,7 +78,7 @@ fn fourteen_tiles_page_and_resize_without_losing_focus() {
             renderer.render(&mut pixels, w);
         });
         let u = ui.get_u();
-        let x = (ui.get_row_x() + 2.0 * 372.0 * u + 30.0 * u) as usize;
+        let x = (ui.get_row_x() + 1.0 * 304.0 * u + 30.0 * u) as usize;
         let y = (ui.get_row_y() + 30.0 * u) as usize;
         let p = pixels[y * w + x];
         assert!(

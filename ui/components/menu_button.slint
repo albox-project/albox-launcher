@@ -1,0 +1,40 @@
+import { Theme } from "../theme.slint";
+
+/// Circular top-left navigation button that opens the side menu drawer.
+/// Rest: 56×56u smoked slate; focused: 68×68u solid Amber Signal with dark icon.
+export component MenuButton inherits Rectangle {
+    in property <length> u;
+    in property <bool> focused: false;
+    callback clicked();
+
+    property <float> scale-t: root.focused ? 1 : 0;
+    animate scale-t { duration: 200ms; easing: ease-out; }
+
+    property <length> base-w: 56 * root.u;
+    property <length> focus-w: 68 * root.u;
+    property <length> visual-size: root.base-w + (root.focus-w - root.base-w) * root.scale-t;
+
+    Rectangle {
+        x: (parent.width - root.visual-size) / 2;
+        y: (parent.height - root.visual-size) / 2;
+        width: root.visual-size;
+        height: root.visual-size;
+        border-radius: root.visual-size / 2;
+        background: root.focused ? Theme.accent : #141922cc;
+        border-width: 1 * root.u;
+        border-color: root.focused ? #f4f6fa66 : Theme.hairline;
+
+        Image {
+            x: (parent.width - 26 * root.u) / 2;
+            y: (parent.height - 26 * root.u) / 2;
+            width: 26 * root.u;
+            height: 26 * root.u;
+            source: @image-url("../../assets/icons/menu.svg");
+            colorize: root.focused ? Theme.on-accent : Theme.text;
+        }
+    }
+
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}

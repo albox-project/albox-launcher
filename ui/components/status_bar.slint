@@ -1,0 +1,72 @@
+import { Theme } from "../theme.slint";
+
+/// Top-right smoked-slate status pill: connectivity icons, divider, clock, and date.
+export component StatusBar inherits Rectangle {
+    in property <length> u;
+    in property <string> clock-text: "9:41";
+    in property <string> date-text: "Sat, Dec 26";
+    in property <bool> show-bluetooth: true;
+    in property <bool> show-wifi: true;
+    in property <bool> show-ethernet: false;
+
+    property <bool> show-icons: root.show-bluetooth || root.show-wifi || root.show-ethernet;
+
+    border-radius: 29 * root.u;
+    background: #141922d6;
+    border-width: 1 * root.u;
+    border-color: Theme.hairline;
+
+    if root.show-bluetooth: Image {
+        x: 24 * root.u;
+        y: (parent.height - 26 * root.u) / 2;
+        width: 26 * root.u;
+        height: 26 * root.u;
+        source: @image-url("../../assets/icons/bluetooth.svg");
+        colorize: Theme.text;
+    }
+
+    if root.show-wifi && !root.show-ethernet: Image {
+        x: 62 * root.u;
+        y: (parent.height - 26 * root.u) / 2;
+        width: 26 * root.u;
+        height: 26 * root.u;
+        source: @image-url("../../assets/icons/wifi.svg");
+        colorize: Theme.text;
+    }
+
+    if root.show-ethernet: Image {
+        x: 62 * root.u;
+        y: (parent.height - 26 * root.u) / 2;
+        width: 26 * root.u;
+        height: 26 * root.u;
+        source: @image-url("../../assets/icons/ethernet.svg");
+        colorize: Theme.text;
+    }
+
+    if root.show-icons: Rectangle {
+        x: 106 * root.u;
+        y: 15 * root.u;
+        width: 1 * root.u;
+        height: 28 * root.u;
+        background: Theme.hairline-focus;
+    }
+
+    Text {
+        x: root.show-icons ? 126 * root.u : 28 * root.u;
+        height: parent.height;
+        text: root.clock-text;
+        color: Theme.text;
+        font-size: 24 * root.u;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+
+    Text {
+        x: root.show-icons ? 202 * root.u : 104 * root.u;
+        height: parent.height;
+        text: root.date-text;
+        color: Theme.text-dim;
+        font-size: 16 * root.u;
+        vertical-alignment: center;
+    }
+}

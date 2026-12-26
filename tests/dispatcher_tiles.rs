@@ -2,6 +2,7 @@
 use albox_ipc::{
     recv_message, send_message, Deadline, Kind, Message, MAX_REPLY_LEN, MAX_REQUEST_LEN,
 };
+use albox_launcher::controller;
 use albox_launcher::dispatcher::{self, Operation, Update};
 use albox_launcher::MainWindow;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
@@ -9,10 +10,6 @@ use slint::platform::{Key, Platform, WindowAdapter, WindowEvent};
 use slint::ComponentHandle;
 use std::rc::Rc;
 
-#[allow(dead_code)]
-mod controller {
-    include!("../src/main.rs");
-}
 struct TestPlatform(Rc<MinimalSoftwareWindow>);
 impl Platform for TestPlatform {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {

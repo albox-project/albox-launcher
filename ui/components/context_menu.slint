@@ -1,0 +1,42 @@
+import { Theme } from "../theme.slint";
+
+/// Tile long-press / right-click action popup.
+export component ContextMenu inherits Rectangle {
+    in property <length> u;
+    in property <[string]> items: [];
+    in property <int> selected: 0;
+    callback item-hovered(int);
+    callback item-clicked(int);
+
+    width: 250 * root.u;
+    height: root.items.length * 56 * root.u;
+    background: #141922f5;
+    border-radius: 12 * root.u;
+    border-width: 1 * root.u;
+    border-color: Theme.divider;
+    clip: true;
+
+    for item[index] in root.items: Rectangle {
+        y: index * 56 * root.u;
+        width: parent.width;
+        height: 56 * root.u;
+        background: index == root.selected ? Theme.accent : #00000000;
+
+        Text {
+            x: 16 * root.u;
+            height: parent.height;
+            text: item;
+            color: index == root.selected ? Theme.on-accent : Theme.text;
+            font-size: 18 * root.u;
+            font-weight: index == root.selected ? 600 : 500;
+            vertical-alignment: center;
+        }
+
+        TouchArea {
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.move { root.item-hovered(index); }
+            }
+            clicked => { root.item-clicked(index); }
+        }
+    }
+}

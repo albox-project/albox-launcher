@@ -41,7 +41,7 @@ fn home_sized_after(delay: u64) -> (Rc<MinimalSoftwareWindow>, MainWindow) {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
     slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).unwrap();
     let ui = MainWindow::new().unwrap();
-    let tiles: Vec<TileView> = (0..6)
+    let tiles: Vec<TileView> = (0..7)
         .map(|i| TileView {
             label: format!("App {i}").into(),
             ..Default::default()
@@ -86,7 +86,7 @@ fn drawer_animation_leaves_the_still_background_clean() {
     ui.set_side_menu_open(true);
     // The drawer's pointer shield appears in this frame and counts as dirty.
     draw(&window);
-    let limit = ui.get_canvas_x() + 520.0 * ui.get_u() + 1.0;
+    let limit = ui.get_canvas_x() + 480.0 * ui.get_u() + 1.0;
     let mut frames = 0;
     for elapsed in (40..=360).step_by(40) {
         advance(40);
@@ -109,8 +109,8 @@ fn hidden_grid_tile_takes_no_click() {
     ui.on_tile_clicked(move |_| seen.set(seen.get() + 1));
     let click = |ui: &MainWindow| {
         let position = LogicalPosition::new(
-            ui.invoke_tile_x(5) + ui.get_tile_width() / 2.0,
-            ui.invoke_tile_y(5) + 90.0 * ui.get_u(),
+            ui.invoke_tile_x(6) + ui.get_tile_width() / 2.0,
+            ui.invoke_tile_y(6) + 77.0 * ui.get_u(),
         );
         window.dispatch_event(WindowEvent::PointerMoved { position });
         window.dispatch_event(WindowEvent::PointerPressed {

@@ -1,0 +1,162 @@
+import { Theme } from "../theme.slint";
+
+/// Quiet translucent frame for unconfigured widget slots (non-focusable).
+export component EmptyWidgetSlot inherits Rectangle {
+    in property <length> u;
+    border-radius: 18 * root.u;
+    background: #1419222e;
+    border-width: 1 * root.u;
+    border-color: Theme.hairline-quiet;
+}
+
+/// Populated background-audio widget (Slot 1 on Home).
+/// Focus Level 1 highlights the card border in Amber Signal; controls remain calm.
+export component MediaWidget inherits Rectangle {
+    in property <length> u;
+    in property <bool> focused: false;
+    in property <string> source-app: "Spotify";
+    in property <string> track-title: "Midnight Horizon";
+    in property <string> track-artist: "Klangwerk";
+
+    property <float> scale-t: root.focused ? 1 : 0;
+    animate scale-t { duration: 200ms; easing: ease-out; }
+
+    property <length> pad-x: 40 * root.u;
+    property <length> visual-w: root.width * (1 + 0.03 * root.scale-t);
+    property <length> visual-h: root.height * (1 + 0.03 * root.scale-t);
+
+    Rectangle {
+        x: (parent.width - root.visual-w) / 2;
+        y: (parent.height - root.visual-h) / 2;
+        width: root.visual-w;
+        height: root.visual-h;
+        border-radius: 18 * root.u;
+        background: root.focused ? #171d28e6 : #141922c2;
+        border-width: root.focused ? 4 * root.u : 1 * root.u;
+        border-color: root.focused ? #f5a524eb : Theme.hairline;
+
+        // Header row
+        Text {
+            x: root.pad-x;
+            y: 34 * root.u;
+            text: "Playing";
+            color: Theme.text;
+            font-size: 16 * root.u;
+            font-weight: 500;
+        }
+        Text {
+            x: parent.width - root.pad-x - 160 * root.u;
+            width: 160 * root.u;
+            y: 34 * root.u;
+            text: root.source-app;
+            color: Theme.text-dim;
+            font-size: 16 * root.u;
+            horizontal-alignment: right;
+        }
+
+        // Artwork placeholder (flat gradient-free dark slate surface + vinyl mark)
+        Rectangle {
+            x: root.pad-x;
+            y: 76 * root.u;
+            width: parent.width - 2 * root.pad-x;
+            height: 290 * root.u;
+            border-radius: 12 * root.u;
+            background: #1e2532;
+            border-width: 1 * root.u;
+            border-color: Theme.hairline-quiet;
+
+            Rectangle {
+                x: (parent.width - 132 * root.u) / 2;
+                y: (parent.height - 132 * root.u) / 2;
+                width: 132 * root.u;
+                height: 132 * root.u;
+                border-radius: 66 * root.u;
+                background: #0b0e14;
+                border-width: 2 * root.u;
+                border-color: #f4f6fa1f;
+
+                Rectangle {
+                    x: (parent.width - 36 * root.u) / 2;
+                    y: (parent.height - 36 * root.u) / 2;
+                    width: 36 * root.u;
+                    height: 36 * root.u;
+                    border-radius: 18 * root.u;
+                    background: Theme.accent;
+                }
+            }
+        }
+
+        // Track metadata
+        Text {
+            x: root.pad-x;
+            y: 386 * root.u;
+            width: parent.width - 2 * root.pad-x;
+            text: root.track-title;
+            color: Theme.text;
+            font-size: 26 * root.u;
+            font-weight: 600;
+            overflow: elide;
+        }
+        Text {
+            x: root.pad-x;
+            y: 422 * root.u;
+            width: parent.width - 2 * root.pad-x;
+            text: root.track-artist;
+            color: Theme.text-dim;
+            font-size: 17 * root.u;
+            overflow: elide;
+        }
+
+        // Playback controls row (Previous / Pause / Next)
+        Rectangle {
+            x: (parent.width - 196 * root.u) / 2;
+            y: 478 * root.u;
+            width: 44 * root.u;
+            height: 44 * root.u;
+            border-radius: 22 * root.u;
+            background: Theme.surface-elevated;
+            Image {
+                x: 11 * root.u;
+                y: 11 * root.u;
+                width: 22 * root.u;
+                height: 22 * root.u;
+                source: @image-url("../../assets/icons/skip-back.svg");
+                colorize: Theme.text;
+            }
+        }
+
+        Rectangle {
+            x: (parent.width - 52 * root.u) / 2;
+            y: 474 * root.u;
+            width: 52 * root.u;
+            height: 52 * root.u;
+            border-radius: 26 * root.u;
+            background: #262f3e;
+            Image {
+                x: 13 * root.u;
+                y: 13 * root.u;
+                width: 26 * root.u;
+                height: 26 * root.u;
+                source: @image-url("../../assets/icons/pause.svg");
+                colorize: Theme.text;
+            }
+        }
+
+        Rectangle {
+            x: (parent.width + 108 * root.u) / 2;
+            y: 478 * root.u;
+            width: 44 * root.u;
+            height: 44 * root.u;
+            border-radius: 22 * root.u;
+            background: Theme.surface-elevated;
+            Image {
+                x: 11 * root.u;
+                y: 11 * root.u;
+                width: 22 * root.u;
+                height: 22 * root.u;
+                source: @image-url("../../assets/icons/skip-forward.svg");
+                colorize: Theme.text;
+            }
+        }
+    }
+}
