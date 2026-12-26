@@ -1,7 +1,7 @@
 import { Theme, Elevation } from "theme.slint";
 import { ShadowRing, StatusShadow } from "components/shadow.slint";
 import { TileView, AppTile } from "components/tile.slint";
-import { MenuButton } from "components/menu_button.slint";
+import { RoundButton } from "components/round_button.slint";
 import { StatusBar } from "components/status_bar.slint";
 import { MediaWidget, EmptyWidgetSlot } from "components/widget_card.slint";
 import { SideMenu } from "components/side_menu.slint";
@@ -367,13 +367,36 @@ export component MainWindow inherits Window {
         control: root.widget-control;
     }
 
-    MenuButton {
+    // Extra shadow and amber halo of the focused menu button, over the rest
+    // shadow of the cached backdrop.
+    Image {
+        property <float> s: menu-button.diameter / (68 * root.u);
+        visible: menu-button.t > 0 && Elevation.live;
+        opacity: menu-button.t;
+        x: root.hamburger-x + root.hamburger-width / 2 - 68 * root.u * self.s;
+        y: root.hamburger-y + root.hamburger-height / 2 - 60 * root.u * self.s;
+        width: 136 * root.u * self.s;
+        height: 136 * root.u * self.s;
+        source: @image-url("../assets/shadows/menu-focus-extra.png");
+        image-fit: fill;
+    }
+
+    // menu.svg's bars span 72 of its 96 px: these icon sizes give the
+    // design's 22u (rest) and 25u (focused) bars.
+    menu-button := RoundButton {
         x: root.hamburger-x;
         y: root.hamburger-y;
         width: root.hamburger-width;
         height: root.hamburger-height;
-        u: root.u;
-        focused: root.focus-zone == 0;
+        grown: root.focus-zone == 0;
+        active: root.focus-zone == 0;
+        rest-size: 56 * root.u;
+        grown-size: 68 * root.u;
+        rest-circle: @image-url("../assets/buttons/menu-rest.png");
+        active-circle: @image-url("../assets/buttons/menu-focus.png");
+        icon: @image-url("../assets/icons/menu.svg");
+        rest-icon-size: 22 * root.u * 4 / 3;
+        grown-icon-size: 25 * root.u * 4 / 3;
         clicked => { root.toggle-side-menu(); }
     }
 

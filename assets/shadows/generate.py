@@ -242,9 +242,6 @@ def build():
         "status-rest.png": plain(214, 56, 28, [(10, 28, BLACK, 0.34)]),
         "scroll-pill.png": plain(48, 24, 12, [(10, 28, BLACK, 0.36)]),
         "drawer-row-focus.png": plain(384, 52, 8, [(8, 24, BLACK, 0.36)]),
-        "control-focus.png": plain(
-            52, 52, 26, [(12, 28, BLACK, 0.48), (0, 24, AMBER, 0.40)]
-        ),
         "drawer-edge.png": drawer_edge(),
     }
     worst = (0.0, "", (0, 0))

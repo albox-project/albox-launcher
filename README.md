@@ -44,7 +44,7 @@ grows when the text needs more.
 The font is Plus Jakarta Sans (see `THIRD_PARTY`), built into the binary.
 
 Shadows are pre-rendered masks, and the media artwork is flattened from the
-design exports. Both use only the Python standard library:
+design exports. Both use only the Python standard library.
 
 ```sh
 python3 -I assets/shadows/generate.py          # rewrite the masks
@@ -52,6 +52,9 @@ python3 -I assets/shadows/generate.py --check
 python3 -I assets/media/flatten.py             # rewrite the artwork
 python3 -I assets/media/flatten.py --check
 ```
+
+The round buttons (menu and playback) are Penpot exports in `assets/buttons`,
+checked with `sha256sum -c SHA256SUMS` run from that folder.
 
 `SHOTS=<dir> cargo test --locked --test shots` writes PPM renders of the main
 screens.

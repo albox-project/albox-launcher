@@ -1,5 +1,6 @@
 import { Theme, Elevation } from "../theme.slint";
 import { ShadowRing } from "shadow.slint";
+import { RoundButton } from "round_button.slint";
 
 /// Quiet translucent frame for unconfigured widget slots (non-focusable).
 export component EmptyWidgetSlot inherits Rectangle {
@@ -8,30 +9,6 @@ export component EmptyWidgetSlot inherits Rectangle {
     background: #1419222e;
     border-width: 1 * root.u;
     border-color: Theme.hairline-quiet;
-}
-
-/// One round playback button; `active` is the level 2 focus.
-component MediaControl inherits Rectangle {
-    in property <length> u;
-    in property <bool> active: false;
-    in property <image> icon;
-    in property <length> icon-size;
-    in property <color> fill;
-    in property <color> line;
-
-    border-radius: self.width / 2;
-    background: root.active ? Theme.accent : root.fill;
-    border-width: 1 * root.u;
-    border-color: root.active ? Theme.hairline-40 : root.line;
-
-    Image {
-        x: (parent.width - root.icon-size) / 2;
-        y: (parent.height - root.icon-size) / 2;
-        width: root.icon-size;
-        height: root.icon-size;
-        source: root.icon;
-        colorize: root.active ? Theme.on-accent : Theme.text;
-    }
 }
 
 /// Populated background-audio widget (Slot 1 on Home).
@@ -157,56 +134,57 @@ export component MediaWidget inherits Rectangle {
             vertical-alignment: center;
         }
 
-        // Level 2 focus shadow, under the buttons.
-        if root.control >= 0 && root.focused: Image {
-            property <length> d: root.control == 1 ? pause.width : previous.width;
-            property <length> cx: root.control == 0 ? previous.x + previous.width / 2
-                : root.control == 1 ? pause.x + pause.width / 2 : next.x + next.width / 2;
-            property <float> k: self.d / (52 * root.u);
-            visible: Elevation.live;
-            x: self.cx - 48 * root.u * self.k;
-            y: pause.y + pause.height / 2 - 44 * root.u * self.k;
-            width: 96 * root.u * self.k;
-            height: 98 * root.u * self.k;
-            source: @image-url("../../assets/shadows/control-focus.png");
-            image-fit: fill;
-        }
-
-        previous := MediaControl {
-            u: root.u;
+        previous := RoundButton {
             x: root.mix(178, 184);
             y: root.mix(480, 494);
             width: 44 * root.u;
             height: 44 * root.u;
+            grown: root.focused;
             active: root.level2 && root.control == 0;
-            fill: root.large ? #232b38 : #1e2532e0;
-            line: root.large ? Theme.hairline-22 : Theme.hairline-14;
+            rest-size: 44 * root.u;
+            rest-circle: @image-url("../../assets/buttons/skip-rest.png");
+            grown-circle: @image-url("../../assets/buttons/skip-card-focused.png");
+            active-circle: @image-url("../../assets/buttons/pause-active-with-shadow.png");
+            active-circle-x: 93;
+            active-circle-y: 81;
+            active-circle-size: 112;
             icon: @image-url("../../assets/icons/skip-back.svg");
-            icon-size: 22 * root.u;
+            rest-icon-size: 24 * root.u;
         }
-        pause := MediaControl {
-            u: root.u;
-            x: root.mix(262, 268);
-            y: root.mix(476, 488);
-            width: root.mix(52, 56);
-            height: self.width;
+        pause := RoundButton {
+            x: root.mix(260, 268);
+            y: root.mix(474, 488);
+            width: 56 * root.u;
+            height: 56 * root.u;
+            grown: root.focused;
             active: root.level2 && root.control == 1;
-            fill: root.level2 ? #232b38 : #262f3e;
-            line: root.large ? Theme.hairline-22 : Theme.hairline-18;
+            rest-size: 52 * root.u;
+            grown-size: 56 * root.u;
+            rest-circle: @image-url("../../assets/buttons/pause-rest.png");
+            grown-circle: @image-url("../../assets/buttons/pause-card-focused.png");
+            active-circle: @image-url("../../assets/buttons/pause-active-with-shadow.png");
+            active-circle-x: 93;
+            active-circle-y: 81;
+            active-circle-size: 112;
             icon: @image-url("../../assets/icons/pause.svg");
-            icon-size: 26 * root.u;
+            rest-icon-size: 26 * root.u;
         }
-        next := MediaControl {
-            u: root.u;
+        next := RoundButton {
             x: root.mix(354, 364);
             y: root.mix(480, 494);
             width: 44 * root.u;
             height: 44 * root.u;
+            grown: root.focused;
             active: root.level2 && root.control == 2;
-            fill: root.large ? #232b38 : #1e2532e0;
-            line: root.large ? Theme.hairline-22 : Theme.hairline-14;
+            rest-size: 44 * root.u;
+            rest-circle: @image-url("../../assets/buttons/skip-rest.png");
+            grown-circle: @image-url("../../assets/buttons/skip-card-focused.png");
+            active-circle: @image-url("../../assets/buttons/pause-active-with-shadow.png");
+            active-circle-x: 93;
+            active-circle-y: 81;
+            active-circle-size: 112;
             icon: @image-url("../../assets/icons/skip-forward.svg");
-            icon-size: 22 * root.u;
+            rest-icon-size: 24 * root.u;
         }
     }
 }

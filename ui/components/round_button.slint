@@ -1,0 +1,59 @@
+import { Theme } from "../theme.slint";
+
+/// A round button drawn from two Penpot exports: the circle (its fill, its
+/// edge ring and any shadow the export carries) and the icon. Code only places
+/// and sizes them, picks the circle for the state, tints the icon and takes
+/// input. The circle is centred in the button with diameter `diameter`.
+export component RoundButton {
+    // The button (menu) or its card (media) has focus: the circle grows.
+    in property <bool> grown: false;
+    // Amber state: the active circle and a dark icon.
+    in property <bool> active: false;
+    in property <length> rest-size;
+    in property <length> grown-size: root.rest-size;
+    in property <image> rest-circle;
+    in property <image> grown-circle: root.rest-circle;
+    in property <image> active-circle;
+    // The circle inside `active-circle`, in source pixels. The defaults fit
+    // an export that is only the circle.
+    in property <int> active-circle-x: 0;
+    in property <int> active-circle-y: 0;
+    in property <int> active-circle-size: root.active-circle.width;
+    in property <image> icon;
+    in property <length> rest-icon-size;
+    in property <length> grown-icon-size: root.rest-icon-size;
+    callback clicked();
+
+    out property <float> t: root.grown ? 1 : 0;
+    animate t { duration: 200ms; easing: ease-out; }
+    out property <length> diameter: root.rest-size + (root.grown-size - root.rest-size) * root.t;
+    property <length> icon-size: root.rest-icon-size + (root.grown-icon-size - root.rest-icon-size) * root.t;
+
+    property <image> circle: root.active ? root.active-circle
+        : root.grown ? root.grown-circle : root.rest-circle;
+    property <int> circle-x: root.active ? root.active-circle-x : 0;
+    property <int> circle-y: root.active ? root.active-circle-y : 0;
+    property <int> circle-size: root.active ? root.active-circle-size : root.circle.width;
+    // One source pixel of the shown export.
+    property <length> pixel: root.diameter / root.circle-size;
+
+    Image {
+        x: (root.width - root.diameter) / 2 - root.circle-x * root.pixel;
+        y: (root.height - root.diameter) / 2 - root.circle-y * root.pixel;
+        width: root.circle.width * root.pixel;
+        height: root.circle.height * root.pixel;
+        source: root.circle;
+        image-fit: fill;
+    }
+    Image {
+        x: (root.width - root.icon-size) / 2;
+        y: (root.height - root.icon-size) / 2;
+        width: root.icon-size;
+        height: root.icon-size;
+        source: root.icon;
+        colorize: root.active ? Theme.on-accent : Theme.text;
+    }
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}

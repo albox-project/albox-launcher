@@ -978,7 +978,6 @@ fn shadow_masks_match_their_spec() {
         ),
         ("status-rest.png", (129, 51), (64, 23), 0.34),
         ("drawer-row-focus.png", (210, 44), (105, 20), 0.36),
-        ("control-focus.png", (48, 49), (24, 22), over(0.48, 0.40)),
     ];
     for (name, size, (x, y), expected) in deep {
         let (w, h, alpha) = mask(name);
@@ -1732,4 +1731,322 @@ fn debug_lines_cost_nothing_when_off_and_go_idle_once() {
         .filter(|l| l.starts_with("LAUNCHER_IDLE"))
         .count();
     assert_eq!(idle, 1);
+}
+
+/// RGBA pixels of a committed round button export.
+fn button(name: &str) -> (usize, usize, Vec<[u8; 4]>) {
+    let path = format!("{}/assets/buttons/{name}", env!("CARGO_MANIFEST_DIR"));
+    let image = slint::Image::load_from_path(path.as_ref()).unwrap();
+    let pixels = image.to_rgba8().unwrap();
+    let rgba = pixels
+        .as_slice()
+        .iter()
+        .map(|p| [p.r, p.g, p.b, p.a])
+        .collect();
+    (pixels.width() as usize, pixels.height() as usize, rgba)
+}
+
+/// In a 3840x2160 frame (one export pixel per physical pixel), every opaque
+/// pixel of `name` drawn with its top-left at (left, top) is in the frame,
+/// except the `icon` px square about the circle centre (cx, cy).
+fn assert_drawn(
+    frame: &Frame,
+    name: &str,
+    (left, top): (f32, f32),
+    (cx, cy): (f32, f32),
+    icon: f32,
+) {
+    let (w, h, rgba) = button(name);
+    let mut checked = 0;
+    for y in 0..h {
+        for x in 0..w {
+            let [r, g, b, a] = rgba[y * w + x];
+            let (fx, fy) = (left + x as f32, top + y as f32);
+            let in_icon = (fx + 0.5 - cx).abs() < icon / 2.0 && (fy + 0.5 - cy).abs() < icon / 2.0;
+            if a < 255 || in_icon {
+                continue;
+            }
+            let got = frame.rgb(fx, fy);
+            assert!(
+                got.iter().zip([r, g, b]).all(|(p, q)| p.abs_diff(q) <= 3),
+                "{name}: ({x},{y}) drawn {got:?}, export {:?}",
+                [r, g, b]
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 1000, "{name}: only {checked} pixels");
+}
+
+/// Along its centre row, the translucent export `name` drawn 1:1 with its
+/// top-left at (left, top) is the export over the frame pixel 3 px left of
+/// the circle (±4), from 4 px inside its edge up to the `icon` px square
+/// about the centre.
+fn assert_translucent(frame: &Frame, name: &str, (left, top): (f32, f32), icon: f32) {
+    let (w, h, rgba) = button(name);
+    let row = h / 2;
+    let y = top + row as f32;
+    let under = frame.rgb(left - 3.0, y);
+    let stop = w / 2 - icon as usize / 2 - 2;
+    assert!(stop >= 14, "{name}: only {} pixels", stop.saturating_sub(4));
+    for x in 4..stop {
+        let [r, g, b, a] = rgba[row * w + x];
+        assert!(a < 255, "{name}: ({x},{row}) is opaque");
+        let (a, na) = (u32::from(a), 255 - u32::from(a));
+        let mix = |e: u8, f: u8| ((u32::from(e) * a + u32::from(f) * na + 127) / 255) as u8;
+        let want = [mix(r, under[0]), mix(g, under[1]), mix(b, under[2])];
+        let got = frame.rgb(left + x as f32, y);
+        assert!(
+            got.iter().zip(want).all(|(p, q)| p.abs_diff(q) <= 4),
+            "{name}: ({x},{row}) drawn {got:?}, want {want:?} over {under:?}"
+        );
+    }
+}
+
+/// With shadows off only the wallpaper is under the export `name`, drawn 1:1
+/// with its top-left at (left, top) in a 3840x2160 frame (the 1920x1080
+/// wallpaper at 2:1): every pixel outside the `icon` px square about the
+/// circle centre is the export composed over the wallpaper (±4).
+fn assert_over_wallpaper(frame: &Frame, name: &str, (left, top): (f32, f32), icon: f32) {
+    let (w, h, rgba) = button(name);
+    let path = format!("{}/assets/home-wallpaper.jpg", env!("CARGO_MANIFEST_DIR"));
+    let wallpaper = slint::Image::load_from_path(path.as_ref()).unwrap();
+    let wallpaper = wallpaper.to_rgba8().unwrap();
+    assert_eq!((wallpaper.width(), wallpaper.height()), (1920, 1080));
+    let (cx, cy) = (left + w as f32 / 2.0, top + h as f32 / 2.0);
+    for y in 0..h {
+        for x in 0..w {
+            let (fx, fy) = (left + x as f32, top + y as f32);
+            if (fx + 0.5 - cx).abs() < icon / 2.0 && (fy + 0.5 - cy).abs() < icon / 2.0 {
+                continue;
+            }
+            let [r, g, b, a] = rgba[y * w + x];
+            let under = wallpaper.as_slice()[fy as usize / 2 * 1920 + fx as usize / 2];
+            let (a, na) = (u32::from(a), 255 - u32::from(a));
+            let mix = |e: u8, f: u8| ((u32::from(e) * a + u32::from(f) * na + 127) / 255) as u8;
+            let want = [mix(r, under.r), mix(g, under.g), mix(b, under.b)];
+            let got = frame.rgb(fx, fy);
+            assert!(
+                got.iter().zip(want).all(|(p, q)| p.abs_diff(q) <= 4),
+                "{name}: ({x},{y}) drawn {got:?}, want {want:?}"
+            );
+        }
+    }
+}
+
+/// Width and height in px of the `ink` pixels in the 52 px square about
+/// (cx, cy), which lies inside every media button circle.
+fn ink_size(frame: &Frame, cx: f32, cy: f32, ink: impl Fn([u8; 3]) -> bool) -> (f32, f32) {
+    let (mut xs, mut ys) = (Vec::new(), Vec::new());
+    for y in -26..26 {
+        for x in -26..26 {
+            if ink(frame.rgb(cx + x as f32, cy + y as f32)) {
+                xs.push(x);
+                ys.push(y);
+            }
+        }
+    }
+    let extent = |v: &[i32]| match (v.iter().min(), v.iter().max()) {
+        (Some(lo), Some(hi)) => (hi - lo + 1) as f32,
+        _ => 0.0,
+    };
+    (extent(&xs), extent(&ys))
+}
+
+/// The media icons at their drawn size in a 3840x2160 frame: the skip glyph
+/// spans 54x52 of its 96 px and is drawn at 48 px (24u), the pause glyph
+/// spans 44x60 and is drawn at 52 px (26u).
+fn assert_media_icons(
+    frame: &Frame,
+    state: &str,
+    centres: [(f32, f32); 3],
+    inks: [fn([u8; 3]) -> bool; 3],
+) {
+    let sizes = [(27.0, 26.0), (23.8, 32.5), (27.0, 26.0)];
+    for (i, name) in ["previous", "pause", "next"].into_iter().enumerate() {
+        let (w, h) = ink_size(frame, centres[i].0, centres[i].1, inks[i]);
+        let want: (f32, f32) = sizes[i];
+        assert!(
+            (w - want.0).abs() <= 1.5 && (h - want.1).abs() <= 1.5,
+            "{state} {name} icon {w}x{h}, want {}x{}",
+            want.0,
+            want.1
+        );
+    }
+}
+
+/// Length in px of the run of `ink` pixels through (cx, cy) along its row.
+fn ink_run(frame: &Frame, cx: f32, cy: f32, ink: impl Fn([u8; 3]) -> bool) -> f32 {
+    let (mut lo, mut hi) = (0.0, 0.0);
+    while ink(frame.rgb(cx + lo - 1.0, cy)) {
+        lo -= 1.0;
+    }
+    while ink(frame.rgb(cx + hi + 1.0, cy)) {
+        hi += 1.0;
+    }
+    hi - lo + 1.0
+}
+
+#[test]
+fn round_button_exports_are_committed() {
+    slint::platform::set_platform(Box::new(TestPlatform)).unwrap();
+    // name, size, circle centre in source px, alpha there.
+    for (name, side, (x, y), alpha) in [
+        ("menu-rest.png", 112, (56, 56), 204),
+        ("menu-focus.png", 136, (68, 68), 255),
+        ("skip-rest.png", 88, (44, 44), 224),
+        ("skip-card-focused.png", 88, (44, 44), 255),
+        ("pause-rest.png", 104, (52, 52), 255),
+        ("pause-card-focused.png", 112, (56, 56), 255),
+        ("pause-active-with-shadow.png", 299, (149, 137), 255),
+    ] {
+        let (w, h, rgba) = button(name);
+        assert_eq!((w, h), (side, side), "{name}");
+        assert_eq!(rgba[0][3], 0, "{name}: corner");
+        assert_eq!(rgba[y * w + x][3], alpha, "{name}: centre");
+    }
+}
+
+#[test]
+fn round_buttons_draw_the_exports() {
+    // u = 2: each export pixel is one physical pixel at the end states.
+    let app = start(3840, 2160, 20);
+    let ui = &app.ui;
+    let u = ui.get_u();
+    let (mx, my) = (
+        ui.get_hamburger_x() + 28.0 * u,
+        ui.get_hamburger_y() + 28.0 * u,
+    );
+    // The middle bar of menu.svg is on the circle's centre row.
+    let light = |p: [u8; 3]| luma(p) > 160.0;
+    let dark = |p: [u8; 3]| luma(p) < 90.0;
+
+    // Rest: the design's 44 px bars (the old 26u icon drew 39 px).
+    let frame = app.render();
+    let bars = ink_run(&frame, mx, my, light);
+    assert!((bars - 44.0).abs() <= 2.0, "menu rest bars {bars}");
+    // Rest menu circle: with shadows off, its export over the wallpaper.
+    let bare = app.render_without_shadows(true);
+    assert_over_wallpaper(&bare, "menu-rest.png", (mx - 56.0, my - 56.0), 58.0);
+    let ink_light: fn([u8; 3]) -> bool = |p| luma(p) > 140.0;
+    let ink_dark: fn([u8; 3]) -> bool = |p| luma(p) < 95.0;
+    let rest_y = ui.get_card_y() + 502.0 * u;
+    let rest_centres = [200.0, 288.0, 376.0].map(|k| (ui.get_card_x() + k * u, rest_y));
+    assert_media_icons(&frame, "rest", rest_centres, [ink_light; 3]);
+    assert_drawn(
+        &frame,
+        "pause-rest.png",
+        (ui.get_card_x() + 262.0 * u, ui.get_card_y() + 476.0 * u),
+        (ui.get_card_x() + 288.0 * u, ui.get_card_y() + 502.0 * u),
+        56.0,
+    );
+    // Rest skips: translucent, so compared over the card next to them.
+    for k in [178.0, 354.0] {
+        assert_translucent(
+            &frame,
+            "skip-rest.png",
+            (ui.get_card_x() + k * u, ui.get_card_y() + 480.0 * u),
+            44.0,
+        );
+    }
+
+    // Level 1: the card-focused circles. Card origin moves by -8u; centres
+    // previous 198u, pause 288u, next 378u across, 508u down.
+    app.key(Key::UpArrow);
+    let (cx, cy) = (ui.get_card_x(), ui.get_card_y() + 508.0 * u);
+    let level1 = app.render();
+    let without1 = app.render_without_shadows(true);
+    assert_drawn(
+        &level1,
+        "pause-card-focused.png",
+        (cx + 260.0 * u, cy - 28.0 * u),
+        (cx + 288.0 * u, cy),
+        56.0,
+    );
+    for k in [198.0, 378.0] {
+        assert_drawn(
+            &level1,
+            "skip-card-focused.png",
+            (cx + (k - 22.0) * u, cy - 22.0 * u),
+            (cx + k * u, cy),
+            48.0,
+        );
+    }
+
+    let centres = [198.0, 288.0, 378.0].map(|k| (cx + k * u, cy));
+    assert_media_icons(&level1, "card focused", centres, [ink_light; 3]);
+
+    // Level 2 on pause: the active export, and its own shadow even with every
+    // shadow switched off (the old code drew it only as a live shadow).
+    app.key(Key::Return);
+    assert_eq!(ui.get_widget_control(), 1);
+    let level2 = app.render();
+    assert_drawn(
+        &level2,
+        "pause-active-with-shadow.png",
+        (cx + 260.0 * u - 93.0, cy - 28.0 * u - 81.0),
+        (cx + 288.0 * u, cy),
+        56.0,
+    );
+    let off = app.render_without_shadows(true);
+    let shade = |a: &Frame, b: &Frame, x: f32, y: f32| -> u32 {
+        a.rgb(x, y)
+            .iter()
+            .zip(b.rgb(x, y))
+            .map(|(p, q)| u32::from(p.abs_diff(q)))
+            .sum()
+    };
+    let d = shade(&off, &without1, cx + 288.0 * u, cy + 28.0 * u + 3.0);
+    assert!(d > 15, "no shadow under the active pause: {d}");
+    assert_media_icons(
+        &level2,
+        "pause active",
+        centres,
+        [ink_light, ink_dark, ink_light],
+    );
+
+    // Level 2 on a skip: the same export scaled so its circle is 88 px. Amber
+    // 36 px left and right of the centre (outside the 48 px icon), not amber
+    // at 48 px (outside the circle), and its own shadow with shadows off.
+    let active_skip = |k: f32, name: &str| {
+        let frame = app.render();
+        let x = cx + k * u;
+        for dx in [-36.0, 36.0] {
+            let p = frame.rgb(x + dx, cy);
+            assert!(amber(p), "active {name} at {dx}: {p:?}");
+        }
+        for dx in [-48.0, 48.0] {
+            let p = frame.rgb(x + dx, cy);
+            assert!(!amber(p), "active {name} too big at {dx}: {p:?}");
+        }
+        let off = app.render_without_shadows(true);
+        let d = shade(&off, &without1, x, cy + 22.0 * u + 3.0);
+        assert!(d > 15, "no shadow under the active {name}: {d}");
+    };
+    app.key(Key::RightArrow);
+    assert_eq!(ui.get_widget_control(), 2);
+    active_skip(378.0, "next");
+    let inks = [ink_light, ink_light, ink_dark];
+    assert_media_icons(&app.render(), "next active", centres, inks);
+    app.key(Key::LeftArrow);
+    app.key(Key::LeftArrow);
+    assert_eq!(ui.get_widget_control(), 0);
+    active_skip(198.0, "previous");
+    let inks = [ink_dark, ink_light, ink_light];
+    assert_media_icons(&app.render(), "previous active", centres, inks);
+
+    // Menu focused: amber circle, the design's 50 px dark bars.
+    app.key(Key::Escape);
+    app.key(Key::UpArrow);
+    assert_eq!(ui.get_focus_zone(), 0);
+    let frame = app.render();
+    let bars = ink_run(&frame, mx, my, dark);
+    assert!((bars - 50.0).abs() <= 2.0, "menu focused bars {bars}");
+    assert_drawn(
+        &frame,
+        "menu-focus.png",
+        (mx - 68.0, my - 68.0),
+        (mx, my),
+        70.0,
+    );
 }
