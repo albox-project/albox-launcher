@@ -346,7 +346,7 @@ fn albox_4k_six_column_layout_and_navigation() {
         assert_approx(
             "status-w",
             ui.get_status_width(),
-            (320.0 * u).max(ui.get_status_need_width()),
+            (330.0 * u).max(ui.get_status_need_width()),
         );
         assert_approx("status-h", ui.get_status_height(), 56.0 * u);
         assert_approx("row-x", ui.get_row_x(), cx + 64.0 * u);
@@ -850,7 +850,7 @@ fn drawn_area(mask: &str) -> f32 {
         "tile-grid-focus" => ring(194.0, 125.0, 160.0, 91.0, 7.0),
         "widget-rest" => ring(318.0, 318.0, 288.0, 288.0, 9.0),
         "widget-focus-extra" => ring(332.0, 332.0, 296.0, 296.0, 9.0),
-        "menu-focus-extra" => 4.0 * 68.0 * 68.0,
+        "menu-focus-extra" => 4.0 * 46.0 * 48.0,
         "drawer-edge" => 66.0 * 1080.0,
         "tile-rest" => ring(152.0, 93.0, 136.0, 77.0, 6.0),
         "drawer-row-focus" => 4.0 * 210.0 * 44.0,
@@ -973,10 +973,12 @@ fn shadow_masks_match_their_spec() {
         ("menu-rest.png", (50, 51), (25, 23), 0.36),
         (
             "menu-focus-extra.png",
-            (68, 68),
-            (34, 30),
-            extra(over(0.56, 0.42), 0.36),
+            (46, 48),
+            (23, 22),
+            extra(over(0.40, 0.36), 0.36),
         ),
+        ("control-sm-focus.png", (40, 42), (20, 19), over(0.40, 0.36)),
+        ("control-md-focus.png", (44, 46), (22, 21), over(0.40, 0.36)),
         ("status-rest.png", (129, 51), (64, 23), 0.34),
         ("drawer-row-focus.png", (210, 44), (105, 20), 0.36),
         ("tile-rest.png", (152, 93), (76, 44), 0.24),
@@ -1045,8 +1047,9 @@ fn shadow_masks_match_their_spec() {
     assert!(edge.windows(2).all(|p| p[0] >= p[1]), "{edge:?}");
 }
 
-const STATUS_FLAGS: [(u8, [bool; 3]); 3] = [
+const STATUS_FLAGS: [(u8, [bool; 3]); 4] = [
     (0, [false, false, false]),
+    (1, [true, false, false]),
     (2, [true, true, false]),
     (3, [true, true, true]),
 ];
@@ -1085,9 +1088,10 @@ fn status_bar_geometry_follows_the_icon_count() {
         set_status(ui, flags);
         let frame = app.render();
         let (width, divider, date, padding) = match n {
-            0 => (214.0, None, 24.0, 24.0),
-            2 => (320.0, Some(110.0), 129.0, 25.0),
-            _ => (362.0, Some(152.0), 171.0, 25.0),
+            0 => (226.0, None, 24.0, 24.0),
+            1 => (288.0, Some(68.0), 87.0, 24.0),
+            2 => (330.0, Some(110.0), 129.0, 24.0),
+            _ => (372.0, Some(152.0), 171.0, 24.0),
         };
         println!(
             "n={n} width={} need={}",
@@ -1149,9 +1153,10 @@ fn status_text_never_clips_or_overlaps() {
         set_status(ui, flags);
         let frame = app.render();
         let (date_x, formula) = match n {
-            0 => (24.0, 214.0),
-            2 => (129.0, 320.0),
-            _ => (171.0, 362.0),
+            0 => (24.0, 226.0),
+            1 => (87.0, 288.0),
+            2 => (129.0, 330.0),
+            _ => (171.0, 372.0),
         };
         assert_approx("date x", ui.get_status_date_x(), date_x);
         assert!(date_x + ui.get_status_date_width() + 12.0 <= ui.get_status_time_x() + 0.25);
@@ -1767,31 +1772,6 @@ fn assert_drawn(
     assert!(checked > 1000, "{name}: only {checked} pixels");
 }
 
-/// Along its centre row, the translucent export `name` drawn 1:1 with its
-/// top-left at (left, top) is the export over the frame pixel 3 px left of
-/// the circle (±4), from 4 px inside its edge up to the `icon` px square
-/// about the centre.
-fn assert_translucent(frame: &Frame, name: &str, (left, top): (f32, f32), icon: f32) {
-    let (w, h, rgba) = button(name);
-    let row = h / 2;
-    let y = top + row as f32;
-    let under = frame.rgb(left - 3.0, y);
-    let stop = w / 2 - icon as usize / 2 - 2;
-    assert!(stop >= 14, "{name}: only {} pixels", stop.saturating_sub(4));
-    for x in 4..stop {
-        let [r, g, b, a] = rgba[row * w + x];
-        assert!(a < 255, "{name}: ({x},{row}) is opaque");
-        let (a, na) = (u32::from(a), 255 - u32::from(a));
-        let mix = |e: u8, f: u8| ((u32::from(e) * a + u32::from(f) * na + 127) / 255) as u8;
-        let want = [mix(r, under[0]), mix(g, under[1]), mix(b, under[2])];
-        let got = frame.rgb(left + x as f32, y);
-        assert!(
-            got.iter().zip(want).all(|(p, q)| p.abs_diff(q) <= 4),
-            "{name}: ({x},{row}) drawn {got:?}, want {want:?} over {under:?}"
-        );
-    }
-}
-
 /// With shadows off only the wallpaper is under the export `name`, drawn 1:1
 /// with its top-left at (left, top) in a 3840x2160 frame (the 1920x1080
 /// wallpaper at 2:1): every pixel outside the `icon` px square about the
@@ -1823,9 +1803,10 @@ fn assert_over_wallpaper(frame: &Frame, name: &str, (left, top): (f32, f32), ico
     }
 }
 
-/// Width and height in px of the `ink` pixels in the 52 px square about
-/// (cx, cy), which lies inside every media button circle.
-fn ink_size(frame: &Frame, cx: f32, cy: f32, ink: impl Fn([u8; 3]) -> bool) -> (f32, f32) {
+/// Min and max x and y of the `ink` pixels in the 52 px square about
+/// (cx, cy), relative to that point. The square holds every glyph and stays
+/// clear of the circles' edge lines.
+fn ink_box(frame: &Frame, cx: f32, cy: f32, ink: impl Fn([u8; 3]) -> bool) -> (i32, i32, i32, i32) {
     let (mut xs, mut ys) = (Vec::new(), Vec::new());
     for y in -26..26 {
         for x in -26..26 {
@@ -1835,45 +1816,85 @@ fn ink_size(frame: &Frame, cx: f32, cy: f32, ink: impl Fn([u8; 3]) -> bool) -> (
             }
         }
     }
-    let extent = |v: &[i32]| match (v.iter().min(), v.iter().max()) {
-        (Some(lo), Some(hi)) => (hi - lo + 1) as f32,
-        _ => 0.0,
+    let ends = |v: &[i32]| {
+        let lo = v.iter().min().copied().expect("no ink");
+        (lo, v.iter().max().copied().expect("no ink"))
     };
-    (extent(&xs), extent(&ys))
+    let ((x0, x1), (y0, y1)) = (ends(&xs), ends(&ys));
+    (x0, x1, y0, y1)
 }
 
-/// The media icons at their drawn size in a 3840x2160 frame: the skip glyph
-/// spans 54x52 of its 96 px and is drawn at 48 px (24u), the pause glyph
-/// spans 44x60 and is drawn at 52 px (26u).
-fn assert_media_icons(
+// Glyph ink boxes in px at u = 2, about the circle centre (x min, x max,
+// y min, y max), from the component shapes.
+const MENU_INK: [f32; 4] = [-22.0, 21.0, -20.0, 19.0];
+const SKIP_INK: [f32; 4] = [-16.0, 15.0, -14.0, 13.0];
+const PAUSE_REST_INK: [f32; 4] = [-17.0, 16.0, -16.0, 15.0];
+const PAUSE_FOCUS_INK: [f32; 4] = [-18.0, 17.0, -18.0, 17.0];
+
+/// The glyph about `centre` has the design's ink box, every bound times
+/// `scale` (±1.5 px).
+fn assert_ink(
     frame: &Frame,
-    state: &str,
-    centres: [(f32, f32); 3],
-    inks: [fn([u8; 3]) -> bool; 3],
+    what: &str,
+    (cx, cy): (f32, f32),
+    dark: bool,
+    want: [f32; 4],
+    scale: f32,
 ) {
-    let sizes = [(27.0, 26.0), (23.8, 32.5), (27.0, 26.0)];
-    for (i, name) in ["previous", "pause", "next"].into_iter().enumerate() {
-        let (w, h) = ink_size(frame, centres[i].0, centres[i].1, inks[i]);
-        let want: (f32, f32) = sizes[i];
-        assert!(
-            (w - want.0).abs() <= 1.5 && (h - want.1).abs() <= 1.5,
-            "{state} {name} icon {w}x{h}, want {}x{}",
-            want.0,
-            want.1
+    let ink = |p| {
+        if dark {
+            luma(p) < 95.0
+        } else {
+            luma(p) > 140.0
+        }
+    };
+    let (x0, x1, y0, y1) = ink_box(frame, cx, cy, ink);
+    let got = [x0, x1, y0, y1];
+    assert!(
+        got.iter()
+            .zip(want)
+            .all(|(&g, w)| (g as f32 - w * scale).abs() <= 1.5),
+        "{what}: ink box {got:?}, want {want:?} times {scale}"
+    );
+}
+
+/// Previous and next are mirror images, with equal ink boxes: 8 px (times
+/// `scale`) from the centre, previous has ink only on the right (its triangle,
+/// past the gap to its bar) and next only on the left.
+fn assert_skip_sides(frame: &Frame, what: &str, centres: [(f32, f32); 3], scale: f32) {
+    let light = |i: usize, dx: f32| {
+        let (x, y) = centres[i];
+        luma(frame.rgb(x + dx * scale, y)) > 140.0
+    };
+    assert!(!light(0, -8.0) && light(0, 8.0), "{what}: previous glyph");
+    assert!(light(2, -8.0) && !light(2, 8.0), "{what}: next glyph");
+}
+
+/// No live shadow 3 px below a button that does not have focus. `below` holds
+/// each button's centre x and the y of that point.
+fn assert_no_focus_shadow(app: &App, what: &str, below: &[(f32, f32)]) {
+    let on = app.render();
+    let off = app.render_without_shadows(false);
+    for &(x, y) in below {
+        assert_eq!(
+            on.rgb(x, y),
+            off.rgb(x, y),
+            "{what}: shadow under an unfocused button at {x},{y}"
         );
     }
 }
 
-/// Length in px of the run of `ink` pixels through (cx, cy) along its row.
-fn ink_run(frame: &Frame, cx: f32, cy: f32, ink: impl Fn([u8; 3]) -> bool) -> f32 {
-    let (mut lo, mut hi) = (0.0, 0.0);
-    while ink(frame.rgb(cx + lo - 1.0, cy)) {
-        lo -= 1.0;
-    }
-    while ink(frame.rgb(cx + hi + 1.0, cy)) {
-        hi += 1.0;
-    }
-    hi - lo + 1.0
+/// The live shadow of the focused button at `(cx, cy)` first and last shows,
+/// in the column through its centre, at the `want` offsets in px (±3).
+fn assert_shadow_extent(on: &Frame, off: &Frame, what: &str, (cx, cy): (f32, f32), want: [i32; 2]) {
+    let rows: Vec<i32> = (-130..=130)
+        .filter(|&dy| on.rgb(cx, cy + dy as f32) != off.rgb(cx, cy + dy as f32))
+        .collect();
+    let got = [rows.first(), rows.last()].map(|dy| *dy.expect("no focus shadow"));
+    assert!(
+        got.iter().zip(want).all(|(&g, w)| (g - w).abs() <= 3),
+        "{what}: shadow spans {got:?}, want {want:?}"
+    );
 }
 
 #[test]
@@ -1882,12 +1903,11 @@ fn round_button_exports_are_committed() {
     // name, size, circle centre in source px, alpha there.
     for (name, side, (x, y), alpha) in [
         ("menu-rest.png", 112, (56, 56), 204),
-        ("menu-focus.png", 136, (68, 68), 255),
-        ("skip-rest.png", 88, (44, 44), 224),
-        ("skip-card-focused.png", 88, (44, 44), 255),
-        ("pause-rest.png", 104, (52, 52), 255),
-        ("pause-card-focused.png", 112, (56, 56), 255),
-        ("pause-active-with-shadow.png", 299, (149, 137), 255),
+        ("lg-focus.png", 112, (56, 56), 255),
+        ("sm-rest.png", 88, (44, 44), 255),
+        ("sm-focus.png", 88, (44, 44), 255),
+        ("md-rest.png", 104, (52, 52), 255),
+        ("md-focus.png", 104, (52, 52), 255),
     ] {
         let (w, h, rgba) = button(name);
         assert_eq!((w, h), (side, side), "{name}");
@@ -1906,38 +1926,42 @@ fn round_buttons_draw_the_exports() {
         ui.get_hamburger_x() + 28.0 * u,
         ui.get_hamburger_y() + 28.0 * u,
     );
-    // The middle bar of menu.svg is on the circle's centre row.
-    let light = |p: [u8; 3]| luma(p) > 160.0;
-    let dark = |p: [u8; 3]| luma(p) < 90.0;
+    let shade = |a: &Frame, b: &Frame, x: f32, y: f32| -> u32 {
+        a.rgb(x, y)
+            .iter()
+            .zip(b.rgb(x, y))
+            .map(|(p, q)| u32::from(p.abs_diff(q)))
+            .sum()
+    };
 
-    // Rest: the design's 44 px bars (the old 26u icon drew 39 px).
+    // Menu rest: with shadows off, its export over the wallpaper.
     let frame = app.render();
-    let bars = ink_run(&frame, mx, my, light);
-    assert!((bars - 44.0).abs() <= 2.0, "menu rest bars {bars}");
-    // Rest menu circle: with shadows off, its export over the wallpaper.
     let bare = app.render_without_shadows(true);
-    assert_over_wallpaper(&bare, "menu-rest.png", (mx - 56.0, my - 56.0), 58.0);
-    let ink_light: fn([u8; 3]) -> bool = |p| luma(p) > 140.0;
-    let ink_dark: fn([u8; 3]) -> bool = |p| luma(p) < 95.0;
+    assert_over_wallpaper(&bare, "menu-rest.png", (mx - 56.0, my - 56.0), 48.0);
+    assert_ink(&frame, "menu rest", (mx, my), false, MENU_INK, 1.0);
+
+    // Media rest: the circles 1:1 and the light glyphs.
     let rest_y = ui.get_card_y() + 498.0 * u;
     let rest_centres = [200.0, 288.0, 376.0].map(|k| (ui.get_card_x() + k * u, rest_y));
-    assert_media_icons(&frame, "rest", rest_centres, [ink_light; 3]);
-    assert_drawn(
-        &frame,
-        "pause-rest.png",
-        (ui.get_card_x() + 262.0 * u, ui.get_card_y() + 472.0 * u),
-        (ui.get_card_x() + 288.0 * u, ui.get_card_y() + 498.0 * u),
-        56.0,
-    );
-    // Rest skips: translucent, so compared over the card next to them.
-    for k in [178.0, 354.0] {
-        assert_translucent(
-            &frame,
-            "skip-rest.png",
-            (ui.get_card_x() + k * u, ui.get_card_y() + 476.0 * u),
-            44.0,
-        );
+    let names = ["previous", "pause", "next"];
+    let inks = [SKIP_INK, PAUSE_REST_INK, SKIP_INK];
+    let circles = [
+        ("sm-rest.png", 44.0),
+        ("md-rest.png", 52.0),
+        ("sm-rest.png", 44.0),
+    ];
+    for (i, (name, radius)) in circles.into_iter().enumerate() {
+        let (cx, cy) = rest_centres[i];
+        assert_drawn(&frame, name, (cx - radius, cy - radius), (cx, cy), 40.0);
+        assert_ink(&frame, names[i], (cx, cy), false, inks[i], 1.0);
     }
+    assert_skip_sides(&frame, "rest", rest_centres, 1.0);
+    let menu_below = (mx, my + 56.0 + 3.0);
+    // The point 3 px below media button `i` at `centre`, scaled by `scale`.
+    let under =
+        |i: usize, (x, y): (f32, f32), scale: f32| (x, y + [44.0, 52.0, 44.0][i] * scale + 3.0);
+    let [a, b, c] = [0, 1, 2].map(|i| under(i, rest_centres[i], 1.0));
+    assert_no_focus_shadow(&app, "rest", &[menu_below, a, b, c]);
 
     // Level 1: the whole card scales by 592/576 about its centre; the circles
     // keep their rest look.
@@ -1946,7 +1970,6 @@ fn round_buttons_draw_the_exports() {
     let (ox, oy) = (ui.get_card_x() - 8.0 * u, ui.get_card_y() - 8.0 * u);
     let cy = oy + k * 498.0 * u;
     let level1 = app.render();
-    let without1 = app.render_without_shadows(true);
     for (i, across) in [(0, 17.0), (1, 20.0), (2, 17.0)] {
         let got = level1.rgb(ox + k * ([200.0, 288.0, 376.0][i] + across) * u, cy);
         let want = frame.rgb(rest_centres[i].0 + across * u, rest_centres[i].1);
@@ -1955,79 +1978,86 @@ fn round_buttons_draw_the_exports() {
             "button {i} changed its circle: {got:?}, rest {want:?}"
         );
     }
-
     let centres = [200.0, 288.0, 376.0].map(|x| (ox + k * x * u, cy));
-    assert_media_icons(&level1, "card focused", centres, [ink_light; 3]);
-
-    // Level 2 on pause: the active export, and its own shadow even with every
-    // shadow switched off (the old code drew it only as a live shadow).
-    app.key(Key::Return);
-    assert_eq!(ui.get_widget_control(), 1);
-    let level2 = app.render();
-    for (dx, lit) in [(-20.0, true), (20.0, true), (-32.0, false), (32.0, false)] {
-        let p = level2.rgb(centres[1].0 + dx * k * u, cy);
-        assert_eq!(amber(p), lit, "active pause at {dx}u: {p:?}");
+    for i in 0..3 {
+        assert_ink(&level1, names[i], centres[i], false, inks[i], k);
     }
-    let off = app.render_without_shadows(true);
-    let shade = |a: &Frame, b: &Frame, x: f32, y: f32| -> u32 {
-        a.rgb(x, y)
-            .iter()
-            .zip(b.rgb(x, y))
-            .map(|(p, q)| u32::from(p.abs_diff(q)))
-            .sum()
-    };
-    let d = shade(&off, &without1, centres[1].0, cy + 28.0 * k * u + 3.0);
-    assert!(d > 15, "no shadow under the active pause: {d}");
-    assert_media_icons(
-        &level2,
-        "pause active",
-        centres,
-        [ink_light, ink_dark, ink_light],
-    );
+    assert_skip_sides(&level1, "level 1", centres, k);
+    let below = [0, 1, 2].map(|i| under(i, centres[i], k));
+    let [a, b, c] = below;
+    assert_no_focus_shadow(&app, "level 1", &[menu_below, a, b, c]);
 
-    // Level 2 on a skip: the same export scaled so its circle is 44u. Amber
-    // 18u left and right of the centre (outside the 24u icon), not amber
-    // at 24u (outside the circle), and its own shadow with shadows off.
-    let active_skip = |x: f32, name: &str| {
-        let frame = app.render();
-        for dx in [-36.0 * k, 36.0 * k] {
-            let p = frame.rgb(x + dx, cy);
-            assert!(amber(p), "active {name} at {dx}: {p:?}");
+    // Level 2, one control at a time: amber circle at its own size, dark
+    // glyph, the others unchanged, and a live shadow under it.
+    let level2 = |control: usize| {
+        assert_eq!(ui.get_widget_control(), control as i32);
+        let frame = app.render_without_shadows(false);
+        let (x, y) = centres[control];
+        let r = [44.0, 52.0, 44.0][control];
+        for side in [-1.0, 1.0] {
+            let p = frame.rgb(x + side * (r * k - 6.0), y);
+            assert!(amber(p), "focused {}: {p:?}", names[control]);
+            let p = frame.rgb(x + side * (r * k - 1.0), y);
+            assert!(!amber(p), "focused {} too big: {p:?}", names[control]);
         }
-        for dx in [-48.0 * k, 48.0 * k] {
-            let p = frame.rgb(x + dx, cy);
-            assert!(!amber(p), "active {name} too big at {dx}: {p:?}");
+        for i in 0..3 {
+            let focused = i == control;
+            let want = if focused && i == 1 {
+                PAUSE_FOCUS_INK
+            } else {
+                inks[i]
+            };
+            assert_ink(&frame, names[i], centres[i], focused, want, k);
         }
-        let off = app.render_without_shadows(true);
-        let d = shade(&off, &without1, x, cy + 22.0 * k * u + 3.0);
-        assert!(d > 15, "no shadow under the active {name}: {d}");
+        if control != 1 {
+            let dark = |dx: f32| luma(frame.rgb(x + dx * k, y)) < 95.0;
+            let prev = control == 0;
+            assert!(
+                dark(8.0) == prev && dark(-8.0) != prev,
+                "focused {}: glyph",
+                names[control]
+            );
+        }
+        let on = app.render();
+        let extent = [[-68, 88], [-77, 95], [-68, 88]][control];
+        assert_shadow_extent(&on, &frame, names[control], (x, y), extent);
+        let d = shade(&on, &frame, x, y + r * k + 3.0);
+        // The strength 3 px below the circle tells the sm mask from the md one.
+        assert!(
+            d.abs_diff(47) <= 5,
+            "wrong shadow under the focused {}: {d}",
+            names[control]
+        );
+        let mut others = vec![menu_below];
+        others.extend((0..3).filter(|&i| i != control).map(|i| below[i]));
+        assert_no_focus_shadow(&app, names[control], &others);
     };
+    app.key(Key::Return);
+    level2(1);
     app.key(Key::RightArrow);
-    assert_eq!(ui.get_widget_control(), 2);
-    active_skip(centres[2].0, "next");
-    let inks = [ink_light, ink_light, ink_dark];
-    assert_media_icons(&app.render(), "next active", centres, inks);
+    level2(2);
     app.key(Key::LeftArrow);
     app.key(Key::LeftArrow);
-    assert_eq!(ui.get_widget_control(), 0);
-    active_skip(centres[0].0, "previous");
-    let inks = [ink_dark, ink_light, ink_light];
-    assert_media_icons(&app.render(), "previous active", centres, inks);
+    level2(0);
 
-    // Menu focused: amber circle, the design's 50 px dark bars.
+    // Menu focused: the amber circle 1:1 (so any growth fails), dark bars and
+    // the live shadow.
     app.key(Key::Escape);
     app.key(Key::UpArrow);
     assert_eq!(ui.get_focus_zone(), 0);
     let frame = app.render();
-    let bars = ink_run(&frame, mx, my, dark);
-    assert!((bars - 50.0).abs() <= 2.0, "menu focused bars {bars}");
     assert_drawn(
         &frame,
-        "menu-focus.png",
-        (mx - 68.0, my - 68.0),
+        "lg-focus.png",
+        (mx - 56.0, my - 56.0),
         (mx, my),
-        70.0,
+        48.0,
     );
+    assert_ink(&frame, "menu focus", (mx, my), true, MENU_INK, 1.0);
+    let off = app.render_without_shadows(false);
+    let d = shade(&frame, &off, mx, my + 56.0 + 3.0);
+    assert!(d > 15, "no shadow under the focused menu button: {d}");
+    assert_shadow_extent(&frame, &off, "menu", (mx, my), [-80, 75]);
 }
 
 /// One scene three ways: all shadows, without the live ones, without any.

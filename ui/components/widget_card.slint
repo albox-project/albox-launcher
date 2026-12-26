@@ -188,45 +188,48 @@ export component MediaWidget inherits Rectangle {
             y: root.sc(476);
             width: root.sc(44);
             height: root.sc(44);
-            active: root.level2 && root.control == 0;
-            rest-size: root.sc(44);
-            rest-circle: @image-url("../../assets/buttons/skip-rest.png");
-            active-circle: @image-url("../../assets/buttons/pause-active-with-shadow.png");
-            active-circle-x: 93;
-            active-circle-y: 81;
-            active-circle-size: 112;
-            icon: @image-url("../../assets/icons/skip-back.svg");
-            rest-icon-size: root.sc(24);
+            focused: root.level2 && root.control == 0;
+            rest-circle: @image-url("../../assets/buttons/sm-rest.png");
+            focus-circle: @image-url("../../assets/buttons/sm-focus.png");
+            rest-icon: @image-url("../../assets/buttons/previous-rest-icon.svg");
+            focus-icon: @image-url("../../assets/buttons/previous-focus-icon.svg");
+            focus-shadow: @image-url("../../assets/shadows/control-sm-focus.png");
+            shadow-x: root.sc(-18);
+            shadow-y: root.sc(-16);
+            shadow-width: root.sc(80);
+            shadow-height: root.sc(84);
         }
         pause := RoundButton {
             x: root.sc(262);
             y: root.sc(472);
             width: root.sc(52);
             height: root.sc(52);
-            active: root.level2 && root.control == 1;
-            rest-size: root.sc(52);
-            rest-circle: @image-url("../../assets/buttons/pause-rest.png");
-            active-circle: @image-url("../../assets/buttons/pause-active-with-shadow.png");
-            active-circle-x: 93;
-            active-circle-y: 81;
-            active-circle-size: 112;
-            icon: @image-url("../../assets/icons/pause.svg");
-            rest-icon-size: root.sc(26);
+            focused: root.level2 && root.control == 1;
+            rest-circle: @image-url("../../assets/buttons/md-rest.png");
+            focus-circle: @image-url("../../assets/buttons/md-focus.png");
+            rest-icon: @image-url("../../assets/buttons/pause-rest-icon.svg");
+            focus-icon: @image-url("../../assets/buttons/pause-focus-icon.svg");
+            focus-shadow: @image-url("../../assets/shadows/control-md-focus.png");
+            shadow-x: root.sc(-18);
+            shadow-y: root.sc(-16);
+            shadow-width: root.sc(88);
+            shadow-height: root.sc(92);
         }
         next := RoundButton {
             x: root.sc(354);
             y: root.sc(476);
             width: root.sc(44);
             height: root.sc(44);
-            active: root.level2 && root.control == 2;
-            rest-size: root.sc(44);
-            rest-circle: @image-url("../../assets/buttons/skip-rest.png");
-            active-circle: @image-url("../../assets/buttons/pause-active-with-shadow.png");
-            active-circle-x: 93;
-            active-circle-y: 81;
-            active-circle-size: 112;
-            icon: @image-url("../../assets/icons/skip-forward.svg");
-            rest-icon-size: root.sc(24);
+            focused: root.level2 && root.control == 2;
+            rest-circle: @image-url("../../assets/buttons/sm-rest.png");
+            focus-circle: @image-url("../../assets/buttons/sm-focus.png");
+            rest-icon: @image-url("../../assets/buttons/next-rest-icon.svg");
+            focus-icon: @image-url("../../assets/buttons/next-focus-icon.svg");
+            focus-shadow: @image-url("../../assets/shadows/control-sm-focus.png");
+            shadow-x: root.sc(-18);
+            shadow-y: root.sc(-16);
+            shadow-width: root.sc(80);
+            shadow-height: root.sc(84);
         }
     }
 }

@@ -227,7 +227,7 @@ def drawer_edge():
 WIDGET_REST = [(16, 40, BLACK, 0.28)]
 WIDGET_FOCUS = [(20, 48, BLACK, 0.50)]
 MENU_REST = [(10, 28, BLACK, 0.36)]
-MENU_FOCUS = [(16, 44, BLACK, 0.56), (0, 32, AMBER, 0.42)]
+ICON_FOCUS = [(10, 24, BLACK, 0.40), (0, 20, AMBER, 0.36)]
 
 
 def build():
@@ -244,11 +244,13 @@ def build():
         "scroll-pill.png": plain(48, 24, 12, [(10, 28, BLACK, 0.36)]),
         "drawer-row-focus.png": plain(384, 52, 8, [(8, 24, BLACK, 0.36)]),
         "drawer-edge.png": drawer_edge(),
+        "control-sm-focus.png": plain(44, 44, 22, ICON_FOCUS),
+        "control-md-focus.png": plain(52, 52, 26, ICON_FOCUS),
     }
     worst = (0.0, "", (0, 0))
     for name, rest, focus in [
         ("widget-focus-extra.png", (576, 576, 18, WIDGET_REST), (592, 592, 18, WIDGET_FOCUS)),
-        ("menu-focus-extra.png", (56, 56, 28, MENU_REST), (68, 68, 34, MENU_FOCUS)),
+        ("menu-focus-extra.png", (56, 56, 28, MENU_REST), (56, 56, 28, ICON_FOCUS)),
     ]:
         out[name], error, where = extra(rest, focus)
         if error > worst[0]:

@@ -52,7 +52,7 @@ entries.
 
 The status pill shows, in order, the Bluetooth, Wi-Fi and Ethernet icons that
 are on, a divider, the date (`Sat 26 Dec`) and the time. Its right edge is
-fixed; it is 214u wide without icons and 236u + 42u per icon otherwise, and
+fixed; it is 226u wide without icons and 246u + 42u per icon otherwise, and
 grows when the text needs more.
 
 ## Assets
@@ -66,8 +66,10 @@ python3 -I assets/shadows/generate.py          # rewrite the masks
 python3 -I assets/shadows/generate.py --check
 ```
 
-The round buttons (menu and playback) are Penpot exports in `assets/buttons`,
-checked with `sha256sum -c SHA256SUMS` run from that folder.
+The round buttons (menu and playback) use `assets/buttons`: the Penpot circle
+exports and the glyph SVGs, each SVG's viewBox being its button board. The files
+are checked with `sha256sum -c SHA256SUMS` run from that folder. Their focus
+shadows are `generate.py` masks.
 
 `SHOTS=<dir> cargo test --locked --test shots` writes PPM renders of the main
 screens.

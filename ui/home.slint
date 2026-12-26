@@ -84,8 +84,8 @@ export component MainWindow inherits Window {
     out property <length> hamburger-height: 56 * root.u;
 
     out property <int> status-icon-count: (root.status-bluetooth ? 1 : 0) + (root.status-wifi ? 1 : 0) + (root.status-ethernet ? 1 : 0);
-    property <length> status-formula-width: root.status-icon-count == 0 ? 214 * root.u : (236 + 42 * root.status-icon-count) * root.u;
-    out property <length> status-right-padding: (root.status-icon-count == 0 ? 24 : 25) * root.u;
+    property <length> status-formula-width: root.status-icon-count == 0 ? 226 * root.u : (246 + 42 * root.status-icon-count) * root.u;
+    out property <length> status-right-padding: 24 * root.u;
     property <length> status-gap: 12 * root.u;
     out property <length> status-divider-x: (42 * root.status-icon-count + 26) * root.u;
     out property <length> status-date-x: root.status-icon-count == 0 ? 24 * root.u : root.status-divider-x + 19 * root.u;
@@ -413,36 +413,25 @@ export component MainWindow inherits Window {
         control: root.widget-control;
     }
 
-    // Extra shadow and amber halo of the focused menu button, over the rest
-    // shadow of the cached backdrop.
-    Image {
-        property <float> s: menu-button.diameter / (68 * root.u);
-        visible: menu-button.t > 0 && Elevation.live;
-        opacity: menu-button.t;
-        x: root.hamburger-x + root.hamburger-width / 2 - 68 * root.u * self.s;
-        y: root.hamburger-y + root.hamburger-height / 2 - 60 * root.u * self.s;
-        width: 136 * root.u * self.s;
-        height: 136 * root.u * self.s;
-        source: @image-url("../assets/shadows/menu-focus-extra.png");
-        image-fit: fill;
-    }
+    property <float> menu-focus-t: root.focus-zone == 0 ? 1 : 0;
+    animate menu-focus-t { duration: 200ms; easing: ease-out; }
 
-    // menu.svg's bars span 72 of its 96 px: these icon sizes give the
-    // design's 22u (rest) and 25u (focused) bars.
     menu-button := RoundButton {
         x: root.hamburger-x;
         y: root.hamburger-y;
         width: root.hamburger-width;
         height: root.hamburger-height;
-        grown: root.focus-zone == 0;
-        active: root.focus-zone == 0;
-        rest-size: 56 * root.u;
-        grown-size: 68 * root.u;
+        focused: root.focus-zone == 0;
         rest-circle: @image-url("../assets/buttons/menu-rest.png");
-        active-circle: @image-url("../assets/buttons/menu-focus.png");
-        icon: @image-url("../assets/icons/menu.svg");
-        rest-icon-size: 22 * root.u * 4 / 3;
-        grown-icon-size: 25 * root.u * 4 / 3;
+        focus-circle: @image-url("../assets/buttons/lg-focus.png");
+        rest-icon: @image-url("../assets/buttons/menu-rest-icon.svg");
+        focus-icon: @image-url("../assets/buttons/menu-focus-icon.svg");
+        focus-shadow: @image-url("../assets/shadows/menu-focus-extra.png");
+        shadow-x: -18 * root.u;
+        shadow-y: -16 * root.u;
+        shadow-width: 92 * root.u;
+        shadow-height: 96 * root.u;
+        shadow-alpha: root.menu-focus-t;
         clicked => { root.toggle-side-menu(); }
     }
 
