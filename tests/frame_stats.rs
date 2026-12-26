@@ -2,7 +2,7 @@
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-use albox_launcher::debug::{FrameStats, FRAME_FLAG_REFRESH};
+use albox_launcher::debug::{renderer_fields, FrameStats, FRAME_FLAG_REFRESH, GL_RENDERER_NAME};
 
 fn at(base: Instant, millis: u64) -> Instant {
     base + Duration::from_millis(millis)
@@ -110,4 +110,25 @@ fn flag_refresh_at_most_once_per_second() {
     file.set(false);
     stats.refresh(at(base, 312 * 16) + FRAME_FLAG_REFRESH * 3, || file.get());
     assert!(!stats.enabled(), "disabling drops the window");
+}
+
+#[test]
+fn renderer_line_names_the_renderer_and_the_gpu() {
+    assert_eq!(
+        renderer_fields(Some("Mali-G31 (Panfrost)")),
+        format!(
+            " renderer={GL_RENDERER_NAME} api=opengl gl_renderer=\"Mali-G31 (Panfrost)\" gpu=yes"
+        )
+    );
+    // Either name alone is the GPU.
+    for gpu in ["Mali-G31", "Panfrost"] {
+        assert!(renderer_fields(Some(gpu)).ends_with("gpu=yes"), "{gpu}");
+    }
+    for cpu in ["softpipe", "llvmpipe (LLVM 17.0.6, 128 bits)"] {
+        assert!(renderer_fields(Some(cpu)).ends_with("gpu=no"), "{cpu}");
+    }
+    assert_eq!(
+        renderer_fields(None),
+        format!(" renderer={GL_RENDERER_NAME} api=other")
+    );
 }

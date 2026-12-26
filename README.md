@@ -15,6 +15,22 @@ cargo test --locked
 cargo check --locked
 ```
 
+## Renderer
+
+The box build uses Skia OpenGL with full redraw (`--no-default-features --features
+backend-wayland,renderer-skia-opengl,renderer-software`; Skia comes from the
+rust-skia prebuilt archive named by `SKIA_BINARIES_URL`). If GL fails, Slint's
+chain falls back to wgpu, then to Skia's software surface, with no message.
+Slint's own software renderer is used only with `SLINT_BACKEND=winit-software`.
+
+With debug enabled, the launcher writes one `LAUNCHER_RENDERER` line to
+`launcher.log` at the first GPU frame written while debug logging is on.
+`gpu=yes` means Panfrost or Mali draws. No line at all means no GPU frame
+(software).
+
+Host builds use femtovg and software, no Skia. Do not set
+`SLINT_SKIA_PARTIAL_RENDERING`: it leaves a black strip beside the open side menu.
+
 ## Layout and controls
 
 The layout follows the 4K Penpot design at half scale on a 1920x1080 canvas.

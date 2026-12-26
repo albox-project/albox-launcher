@@ -1,5 +1,9 @@
-#[cfg(not(any(feature = "renderer-software", feature = "renderer-femtovg")))]
-compile_error!("Enable either renderer-software or renderer-femtovg");
+#[cfg(not(any(
+    feature = "renderer-software",
+    feature = "renderer-femtovg",
+    feature = "renderer-skia-opengl"
+)))]
+compile_error!("Enable renderer-skia-opengl, renderer-femtovg or renderer-software");
 
 slint::include_modules!();
 

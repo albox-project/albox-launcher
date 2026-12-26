@@ -228,9 +228,59 @@ impl Default for FrameStats {
     }
 }
 
+/// The GL renderer compiled into this build. With Skia compiled in, Slint's
+/// default chain picks Skia, so a GL frame is Skia's.
+pub const GL_RENDERER_NAME: &str = if cfg!(feature = "renderer-skia-opengl") {
+    "skia"
+} else {
+    "femtovg"
+};
+
+/// The `LAUNCHER_RENDERER` fields (without the tag) for a GL frame whose
+/// GL_RENDERER is `gl_renderer`; `None` for a frame that is not OpenGL.
+#[must_use]
+pub fn renderer_fields(gl_renderer: Option<&str>) -> String {
+    match gl_renderer {
+        Some(renderer) => {
+            let lower = renderer.to_ascii_lowercase();
+            let gpu = lower.contains("panfrost") || lower.contains("mali");
+            format!(
+                " renderer={GL_RENDERER_NAME} api=opengl gl_renderer=\"{renderer}\" gpu={}",
+                if gpu { "yes" } else { "no" }
+            )
+        }
+        None => format!(" renderer={GL_RENDERER_NAME} api=other"),
+    }
+}
+
+/// GL_RENDERER of the current context; "?" when unreadable.
+fn gl_renderer_string(
+    get_proc_address: &dyn Fn(&std::ffi::CStr) -> *const std::ffi::c_void,
+) -> String {
+    type GetString = unsafe extern "system" fn(u32) -> *const std::ffi::c_char;
+    let ptr = get_proc_address(c"glGetString");
+    if ptr.is_null() {
+        return "?".into();
+    }
+    // SAFETY: glGetString has this signature in every GL and GLES version, and
+    // BeforeRendering runs with the window's GL context current.
+    let get = unsafe { std::mem::transmute::<*const std::ffi::c_void, GetString>(ptr) };
+    // SAFETY: as above; a non-null result is a static NUL-terminated string.
+    let s = unsafe { get(0x1F01) };
+    if s.is_null() {
+        return "?".into();
+    }
+    // SAFETY: checked non-null, NUL-terminated (GL spec).
+    unsafe { std::ffi::CStr::from_ptr(s) }
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// Feed the window's render phases to `stats`. A renderer without notifier
 /// support (software) leaves `api=unknown` and no frames, so no line is written.
 pub fn install_frame_notifier(window: &MainWindow, stats: Rc<FrameStats>) {
+    let mut renderer: Option<String> = None;
+    let mut logged = false;
     let _ = window
         .window()
         .set_rendering_notifier(move |state, api| match state {
@@ -240,6 +290,15 @@ pub fn install_frame_notifier(window: &MainWindow, stats: Rc<FrameStats>) {
                 }
                 let now = Instant::now();
                 stats.refresh(now, probe_debug_enabled);
+                if !logged && stats.enabled() {
+                    let fields = renderer.get_or_insert_with(|| match api {
+                        slint::GraphicsAPI::NativeOpenGL { get_proc_address } => {
+                            renderer_fields(Some(&gl_renderer_string(get_proc_address)))
+                        }
+                        _ => renderer_fields(None),
+                    });
+                    logged = debug_emit("LAUNCHER_RENDERER", |out| out.push_str(fields));
+                }
                 stats.before_render(now);
             }
             slint::RenderingState::AfterRendering => stats.after_render(Instant::now()),

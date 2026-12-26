@@ -9,6 +9,7 @@ default = ["backend-wayland", "renderer-femtovg", "renderer-software"]
 backend-wayland = ["slint/backend-winit-wayland"]
 renderer-software = ["slint/renderer-software"]
 renderer-femtovg = ["slint/renderer-femtovg"]
+renderer-skia-opengl = ["slint/renderer-skia-opengl"]
 
 [dependencies]
 libc = "0.2"
