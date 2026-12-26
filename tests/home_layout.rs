@@ -848,8 +848,8 @@ fn drawn_area(mask: &str) -> f32 {
     match mask {
         "tile-home-focus" => ring(208.0, 139.0, 160.0, 91.0, 7.0),
         "tile-grid-focus" => ring(194.0, 125.0, 160.0, 91.0, 7.0),
-        "widget-rest" => ring(328.0, 328.0, 288.0, 288.0, 9.0),
-        "widget-focus-extra" => ring(350.0, 350.0, 296.0, 296.0, 9.0),
+        "widget-rest" => ring(318.0, 318.0, 288.0, 288.0, 9.0),
+        "widget-focus-extra" => ring(332.0, 332.0, 296.0, 296.0, 9.0),
         "menu-focus-extra" => 4.0 * 68.0 * 68.0,
         "drawer-edge" => 66.0 * 1080.0,
         "tile-rest" => ring(152.0, 93.0, 136.0, 77.0, 6.0),
@@ -996,12 +996,12 @@ fn shadow_masks_match_their_spec() {
     // The media card masks are empty under the card and start right outside it.
     // name, size, card rect in source px, design alpha.
     let cards = [
-        ("widget-rest.png", (328, 328), (20, 15, 288), 0.36),
+        ("widget-rest.png", (318, 318), (15, 11, 288), 0.28),
         (
             "widget-focus-extra.png",
-            (350, 350),
-            (27, 20, 296),
-            extra(over(0.56, 0.24), 0.36),
+            (332, 332),
+            (18, 13, 296),
+            extra(0.50, 0.28),
         ),
     ];
     for (name, size, (x, y, side), design) in cards {
@@ -1237,19 +1237,6 @@ fn date_text_reads_day_then_month() {
     );
     slint::platform::set_platform(Box::new(TestPlatform)).unwrap();
     assert_eq!(MainWindow::new().unwrap().get_date_text(), "Sat 26 Dec");
-}
-
-#[test]
-fn media_art_matches_the_exports() {
-    slint::platform::set_platform(Box::new(TestPlatform)).unwrap();
-    for (name, w, h) in [("art-rest.png", 992, 580), ("art-focus.png", 1008, 600)] {
-        let path = format!("{}/assets/media/{name}", env!("CARGO_MANIFEST_DIR"));
-        let image = slint::Image::load_from_path(path.as_ref()).unwrap();
-        let pixels = image.to_rgba8().unwrap();
-        assert_eq!((pixels.width(), pixels.height()), (w, h), "{name}");
-        let at = |x: u32, y: u32| pixels.as_slice()[(y * w + x) as usize].a;
-        assert_eq!((at(0, 0), at(w / 2, h / 2)), (0, 255), "{name}");
-    }
 }
 
 #[test]
@@ -1932,14 +1919,14 @@ fn round_buttons_draw_the_exports() {
     assert_over_wallpaper(&bare, "menu-rest.png", (mx - 56.0, my - 56.0), 58.0);
     let ink_light: fn([u8; 3]) -> bool = |p| luma(p) > 140.0;
     let ink_dark: fn([u8; 3]) -> bool = |p| luma(p) < 95.0;
-    let rest_y = ui.get_card_y() + 502.0 * u;
+    let rest_y = ui.get_card_y() + 498.0 * u;
     let rest_centres = [200.0, 288.0, 376.0].map(|k| (ui.get_card_x() + k * u, rest_y));
     assert_media_icons(&frame, "rest", rest_centres, [ink_light; 3]);
     assert_drawn(
         &frame,
         "pause-rest.png",
-        (ui.get_card_x() + 262.0 * u, ui.get_card_y() + 476.0 * u),
-        (ui.get_card_x() + 288.0 * u, ui.get_card_y() + 502.0 * u),
+        (ui.get_card_x() + 262.0 * u, ui.get_card_y() + 472.0 * u),
+        (ui.get_card_x() + 288.0 * u, ui.get_card_y() + 498.0 * u),
         56.0,
     );
     // Rest skips: translucent, so compared over the card next to them.
@@ -1947,35 +1934,29 @@ fn round_buttons_draw_the_exports() {
         assert_translucent(
             &frame,
             "skip-rest.png",
-            (ui.get_card_x() + k * u, ui.get_card_y() + 480.0 * u),
+            (ui.get_card_x() + k * u, ui.get_card_y() + 476.0 * u),
             44.0,
         );
     }
 
-    // Level 1: the card-focused circles. Card origin moves by -8u; centres
-    // previous 198u, pause 288u, next 378u across, 508u down.
+    // Level 1: the whole card scales by 592/576 about its centre; the circles
+    // keep their rest look.
+    let k = 592.0 / 576.0;
     app.key(Key::UpArrow);
-    let (cx, cy) = (ui.get_card_x(), ui.get_card_y() + 508.0 * u);
+    let (ox, oy) = (ui.get_card_x() - 8.0 * u, ui.get_card_y() - 8.0 * u);
+    let cy = oy + k * 498.0 * u;
     let level1 = app.render();
     let without1 = app.render_without_shadows(true);
-    assert_drawn(
-        &level1,
-        "pause-card-focused.png",
-        (cx + 260.0 * u, cy - 28.0 * u),
-        (cx + 288.0 * u, cy),
-        56.0,
-    );
-    for k in [198.0, 378.0] {
-        assert_drawn(
-            &level1,
-            "skip-card-focused.png",
-            (cx + (k - 22.0) * u, cy - 22.0 * u),
-            (cx + k * u, cy),
-            48.0,
+    for (i, across) in [(0, 17.0), (1, 20.0), (2, 17.0)] {
+        let got = level1.rgb(ox + k * ([200.0, 288.0, 376.0][i] + across) * u, cy);
+        let want = frame.rgb(rest_centres[i].0 + across * u, rest_centres[i].1);
+        assert!(
+            got.iter().zip(want).all(|(p, q)| p.abs_diff(q) <= 4),
+            "button {i} changed its circle: {got:?}, rest {want:?}"
         );
     }
 
-    let centres = [198.0, 288.0, 378.0].map(|k| (cx + k * u, cy));
+    let centres = [200.0, 288.0, 376.0].map(|x| (ox + k * x * u, cy));
     assert_media_icons(&level1, "card focused", centres, [ink_light; 3]);
 
     // Level 2 on pause: the active export, and its own shadow even with every
@@ -1983,13 +1964,10 @@ fn round_buttons_draw_the_exports() {
     app.key(Key::Return);
     assert_eq!(ui.get_widget_control(), 1);
     let level2 = app.render();
-    assert_drawn(
-        &level2,
-        "pause-active-with-shadow.png",
-        (cx + 260.0 * u - 93.0, cy - 28.0 * u - 81.0),
-        (cx + 288.0 * u, cy),
-        56.0,
-    );
+    for (dx, lit) in [(-20.0, true), (20.0, true), (-32.0, false), (32.0, false)] {
+        let p = level2.rgb(centres[1].0 + dx * k * u, cy);
+        assert_eq!(amber(p), lit, "active pause at {dx}u: {p:?}");
+    }
     let off = app.render_without_shadows(true);
     let shade = |a: &Frame, b: &Frame, x: f32, y: f32| -> u32 {
         a.rgb(x, y)
@@ -1998,7 +1976,7 @@ fn round_buttons_draw_the_exports() {
             .map(|(p, q)| u32::from(p.abs_diff(q)))
             .sum()
     };
-    let d = shade(&off, &without1, cx + 288.0 * u, cy + 28.0 * u + 3.0);
+    let d = shade(&off, &without1, centres[1].0, cy + 28.0 * k * u + 3.0);
     assert!(d > 15, "no shadow under the active pause: {d}");
     assert_media_icons(
         &level2,
@@ -2007,33 +1985,32 @@ fn round_buttons_draw_the_exports() {
         [ink_light, ink_dark, ink_light],
     );
 
-    // Level 2 on a skip: the same export scaled so its circle is 88 px. Amber
-    // 36 px left and right of the centre (outside the 48 px icon), not amber
-    // at 48 px (outside the circle), and its own shadow with shadows off.
-    let active_skip = |k: f32, name: &str| {
+    // Level 2 on a skip: the same export scaled so its circle is 44u. Amber
+    // 18u left and right of the centre (outside the 24u icon), not amber
+    // at 24u (outside the circle), and its own shadow with shadows off.
+    let active_skip = |x: f32, name: &str| {
         let frame = app.render();
-        let x = cx + k * u;
-        for dx in [-36.0, 36.0] {
+        for dx in [-36.0 * k, 36.0 * k] {
             let p = frame.rgb(x + dx, cy);
             assert!(amber(p), "active {name} at {dx}: {p:?}");
         }
-        for dx in [-48.0, 48.0] {
+        for dx in [-48.0 * k, 48.0 * k] {
             let p = frame.rgb(x + dx, cy);
             assert!(!amber(p), "active {name} too big at {dx}: {p:?}");
         }
         let off = app.render_without_shadows(true);
-        let d = shade(&off, &without1, x, cy + 22.0 * u + 3.0);
+        let d = shade(&off, &without1, x, cy + 22.0 * k * u + 3.0);
         assert!(d > 15, "no shadow under the active {name}: {d}");
     };
     app.key(Key::RightArrow);
     assert_eq!(ui.get_widget_control(), 2);
-    active_skip(378.0, "next");
+    active_skip(centres[2].0, "next");
     let inks = [ink_light, ink_light, ink_dark];
     assert_media_icons(&app.render(), "next active", centres, inks);
     app.key(Key::LeftArrow);
     app.key(Key::LeftArrow);
     assert_eq!(ui.get_widget_control(), 0);
-    active_skip(198.0, "previous");
+    active_skip(centres[0].0, "previous");
     let inks = [ink_dark, ink_light, ink_light];
     assert_media_icons(&app.render(), "previous active", centres, inks);
 

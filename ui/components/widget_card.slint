@@ -31,26 +31,37 @@ export component MediaWidget inherits Rectangle {
     }
     property <length> side: root.mix(576, 592);
     property <length> origin: (root.width - root.side) / 2;
-    property <bool> large: root.focus-t >= 0.5;
     property <bool> level2: root.focused && root.control >= 0;
     // Focus shadow scale relative to the 592u reference card.
     property <float> s: root.side / (592 * root.u);
+    // One uniform scale of the whole card: Penpot rest values in u, scaled with the card.
+    property <float> k: root.side / (576 * root.u);
+    pure function sc(v: float) -> length { v * root.u * root.k }
+    // Premultiplied mix: the drawn pixel moves linearly from a (t = 0) to b (t = 1).
+    // (color.mix weights by alpha: a 14 % -> 92 % border would be half amber after one frame.)
+    pure function blend(a: color, b: color, t: float) -> color {
+        rgba(
+            (a.red * a.alpha + (b.red * b.alpha - a.red * a.alpha) * t) / (a.alpha + (b.alpha - a.alpha) * t),
+            (a.green * a.alpha + (b.green * b.alpha - a.green * a.alpha) * t) / (a.alpha + (b.alpha - a.alpha) * t),
+            (a.blue * a.alpha + (b.blue * b.alpha - a.blue * a.alpha) * t) / (a.alpha + (b.alpha - a.alpha) * t),
+            (a.alpha + (b.alpha - a.alpha) * t) / 255)
+    }
 
     ShadowRing {
         visible: root.focus-t > 0 && Elevation.live;
         alpha: root.focus-t;
         source: @image-url("../../assets/shadows/widget-focus-extra.png");
-        mask-width: 350;
-        mask-height: 350;
-        body-x: 27;
-        body-y: 20;
+        mask-width: 332;
+        mask-height: 332;
+        body-x: 18;
+        body-y: 13;
         body-width: 296;
         body-height: 296;
         inset: 9;
-        target-x: root.width / 2 - 350 * root.u * root.s;
-        target-y: root.height / 2 - 336 * root.u * root.s;
-        target-width: 700 * root.u * root.s;
-        target-height: 700 * root.u * root.s;
+        target-x: root.width / 2 - 332 * root.u * root.s;
+        target-y: root.height / 2 - 322 * root.u * root.s;
+        target-width: 664 * root.u * root.s;
+        target-height: 664 * root.u * root.s;
     }
 
     card := Rectangle {
@@ -58,133 +69,164 @@ export component MediaWidget inherits Rectangle {
         y: (root.height - root.side) / 2;
         width: root.side;
         height: root.side;
-        border-radius: 18 * root.u;
-        background: root.focused ? #171d28e6 : #141922c2;
-        border-width: root.level2 ? 2 * root.u : root.focused ? 4 * root.u : 1 * root.u;
-        border-color: root.level2 ? Theme.hairline-focus : root.focused ? #f5a524eb : Theme.hairline;
+        border-radius: root.sc(18);
+        background: #141922;
+        border-width: root.level2 ? root.sc(1) : root.mix(1, 4);
+        border-color: root.level2 ? #f4f6fa33 : root.blend(Theme.hairline-14, #f5a524eb, root.focus-t);
 
         // Equaliser bars
         for bar[k] in [
-            { x: 40, y: 50, fx: 44, fy: 46, h: 8 },
-            { x: 47, y: 44, fx: 51, fy: 40, h: 14 },
-            { x: 54, y: 48, fx: 58, fy: 44, h: 10 },
+            { x: 44, y: 46, h: 8 },
+            { x: 51, y: 40, h: 14 },
+            { x: 58, y: 44, h: 10 },
         ]: Rectangle {
-            x: root.mix(bar.x, bar.fx);
-            y: root.mix(bar.y, bar.fy);
-            width: 4 * root.u;
-            height: bar.h * root.u;
-            border-radius: 2 * root.u;
+            x: root.sc(bar.x);
+            y: root.sc(bar.y);
+            width: root.sc(4);
+            height: root.sc(bar.h);
+            border-radius: root.sc(2);
             background: Theme.accent;
         }
         Text {
-            x: root.mix(68, 72);
-            y: root.mix(38, 34);
-            height: 19 * root.u;
+            x: root.sc(72);
+            y: root.sc(36);
+            width: root.sc(120);
+            height: root.sc(20);
             text: "Playing";
             color: Theme.text;
-            font-size: 16 * root.u;
+            font-size: root.sc(16);
             font-weight: 500;
-            vertical-alignment: center;
+            vertical-alignment: top;
         }
         Text {
-            x: parent.width - 200 * root.u;
-            width: root.mix(160, 156);
-            y: root.mix(38, 34);
-            height: 19 * root.u;
+            x: root.sc(280);
+            y: root.sc(36);
+            width: root.sc(252);
+            height: root.sc(20);
             text: root.source-app;
             color: Theme.text-dim;
-            font-size: 16 * root.u;
+            font-size: root.sc(15);
+            font-weight: 500;
             horizontal-alignment: right;
-            vertical-alignment: center;
+            vertical-alignment: top;
         }
 
-        // Artwork and disc, flattened from the design exports.
-        Image {
-            x: root.mix(40, 44);
-            y: 74 * root.u;
-            width: root.mix(496, 504);
-            height: root.mix(290, 300);
-            source: root.large
-                ? @image-url("../../assets/media/art-focus.png")
-                : @image-url("../../assets/media/art-rest.png");
-            image-fit: fill;
+        // Artwork and disc.
+        Rectangle {
+            x: root.sc(44);
+            y: root.sc(74);
+            width: root.sc(488);
+            height: root.sc(280);
+            border-radius: root.sc(12);
+            background: #1e2532;
+            border-width: 1 * root.u;
+            border-color: Theme.hairline-14;
+        }
+        Rectangle {
+            x: root.sc(218);
+            y: root.sc(144);
+            width: root.sc(140);
+            height: root.sc(140);
+            border-radius: root.sc(70);
+            background: #0b0e146b;
+            border-width: 1 * root.u;
+            border-color: #f4f6fa6b;
+        }
+        Rectangle {
+            x: root.sc(244);
+            y: root.sc(170);
+            width: root.sc(88);
+            height: root.sc(88);
+            border-radius: root.sc(44);
+            border-width: 1 * root.u;
+            border-color: Theme.hairline-14;
+        }
+        Rectangle {
+            x: root.sc(269);
+            y: root.sc(195);
+            width: root.sc(38);
+            height: root.sc(38);
+            border-radius: root.sc(19);
+            background: #f5a524f0;
+        }
+        Rectangle {
+            x: root.sc(283);
+            y: root.sc(209);
+            width: root.sc(10);
+            height: root.sc(10);
+            border-radius: root.sc(5);
+            background: #141922;
         }
 
         Text {
-            x: root.mix(40, 44);
-            y: root.mix(386, 398);
-            width: parent.width - 2 * self.x;
-            height: 31 * root.u;
+            x: root.sc(44);
+            y: root.sc(378);
+            width: root.sc(488);
+            height: root.sc(34);
             text: root.track-title;
             color: Theme.text;
-            font-size: 26 * root.u;
+            font-size: root.sc(25);
             font-weight: 600;
             overflow: elide;
-            vertical-alignment: center;
+            vertical-alignment: top;
         }
         Text {
-            x: root.mix(40, 44);
-            y: root.mix(422, 434);
-            width: parent.width - 2 * self.x;
-            height: 20 * root.u;
+            x: root.sc(44);
+            y: root.sc(415);
+            width: root.sc(488);
+            height: root.sc(24);
             text: root.track-artist;
             color: Theme.text-dim;
-            font-size: 17 * root.u;
+            font-size: root.sc(17);
+            font-weight: 400;
             overflow: elide;
-            vertical-alignment: center;
+            vertical-alignment: top;
         }
 
         previous := RoundButton {
-            x: root.mix(178, 184);
-            y: root.mix(480, 494);
-            width: 44 * root.u;
-            height: 44 * root.u;
-            grown: root.focused;
+            x: root.sc(178);
+            y: root.sc(476);
+            width: root.sc(44);
+            height: root.sc(44);
             active: root.level2 && root.control == 0;
-            rest-size: 44 * root.u;
+            rest-size: root.sc(44);
             rest-circle: @image-url("../../assets/buttons/skip-rest.png");
-            grown-circle: @image-url("../../assets/buttons/skip-card-focused.png");
             active-circle: @image-url("../../assets/buttons/pause-active-with-shadow.png");
             active-circle-x: 93;
             active-circle-y: 81;
             active-circle-size: 112;
             icon: @image-url("../../assets/icons/skip-back.svg");
-            rest-icon-size: 24 * root.u;
+            rest-icon-size: root.sc(24);
         }
         pause := RoundButton {
-            x: root.mix(260, 268);
-            y: root.mix(474, 488);
-            width: 56 * root.u;
-            height: 56 * root.u;
-            grown: root.focused;
+            x: root.sc(262);
+            y: root.sc(472);
+            width: root.sc(52);
+            height: root.sc(52);
             active: root.level2 && root.control == 1;
-            rest-size: 52 * root.u;
-            grown-size: 56 * root.u;
+            rest-size: root.sc(52);
             rest-circle: @image-url("../../assets/buttons/pause-rest.png");
-            grown-circle: @image-url("../../assets/buttons/pause-card-focused.png");
             active-circle: @image-url("../../assets/buttons/pause-active-with-shadow.png");
             active-circle-x: 93;
             active-circle-y: 81;
             active-circle-size: 112;
             icon: @image-url("../../assets/icons/pause.svg");
-            rest-icon-size: 26 * root.u;
+            rest-icon-size: root.sc(26);
         }
         next := RoundButton {
-            x: root.mix(354, 364);
-            y: root.mix(480, 494);
-            width: 44 * root.u;
-            height: 44 * root.u;
-            grown: root.focused;
+            x: root.sc(354);
+            y: root.sc(476);
+            width: root.sc(44);
+            height: root.sc(44);
             active: root.level2 && root.control == 2;
-            rest-size: 44 * root.u;
+            rest-size: root.sc(44);
             rest-circle: @image-url("../../assets/buttons/skip-rest.png");
-            grown-circle: @image-url("../../assets/buttons/skip-card-focused.png");
             active-circle: @image-url("../../assets/buttons/pause-active-with-shadow.png");
             active-circle-x: 93;
             active-circle-y: 81;
             active-circle-size: 112;
             icon: @image-url("../../assets/icons/skip-forward.svg");
-            rest-icon-size: 24 * root.u;
+            rest-icon-size: root.sc(24);
         }
     }
 }

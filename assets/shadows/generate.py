@@ -224,8 +224,8 @@ def drawer_edge():
     return width, 1, [bytes(row)]
 
 
-WIDGET_REST = [(20, 52, BLACK, 0.36)]
-WIDGET_FOCUS = [(28, 72, BLACK, 0.56), (0, 36, AMBER, 0.24)]
+WIDGET_REST = [(16, 40, BLACK, 0.28)]
+WIDGET_FOCUS = [(20, 48, BLACK, 0.50)]
 MENU_REST = [(10, 28, BLACK, 0.36)]
 MENU_FOCUS = [(16, 44, BLACK, 0.56), (0, 32, AMBER, 0.42)]
 
@@ -253,7 +253,7 @@ def build():
         out[name], error, where = extra(rest, focus)
         if error > worst[0]:
             worst = (error, name, where)
-    # The media card is translucent: no shadow under it, after the composite check.
+    # The masks are kept empty under the opaque media card, after the composite check.
     for name, side, shadows in [
         ("widget-rest.png", 576, WIDGET_REST),
         ("widget-focus-extra.png", 592, WIDGET_FOCUS),

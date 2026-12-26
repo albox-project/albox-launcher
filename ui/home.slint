@@ -349,17 +349,17 @@ export component MainWindow inherits Window {
             ShadowRing {
                 visible: moving ? Elevation.live && root.grid-t < 1 : Elevation.still;
                 source: @image-url("../assets/shadows/widget-rest.png");
-                mask-width: 328;
-                mask-height: 328;
-                body-x: 20;
-                body-y: 15;
+                mask-width: 318;
+                mask-height: 318;
+                body-x: 15;
+                body-y: 11;
                 body-width: 288;
                 body-height: 288;
                 inset: 9;
-                target-x: root.card-x - 40 * root.u;
-                target-y: root.card-y - 30 * root.u + (moving ? root.home-shift : 0px);
-                target-width: 656 * root.u;
-                target-height: 656 * root.u;
+                target-x: root.card-x - 30 * root.u;
+                target-y: root.card-y - 22 * root.u + (moving ? root.home-shift : 0px);
+                target-width: 636 * root.u;
+                target-height: 636 * root.u;
             }
             // Rest shadows of the home row tiles.
             for k in min(6, root.tiles.length - root.rest-page-start): TileRestShadow {

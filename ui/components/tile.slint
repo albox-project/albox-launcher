@@ -39,7 +39,6 @@ export component AppTile inherits Rectangle {
 
     property <length> body-w: (272 + 48 * root.focus-t) * root.u;
     property <length> body-h: (154 + 28 * root.focus-t) * root.u;
-    property <bool> large: root.focus-t >= 0.5;
     // Shadow scale relative to the 320u reference body.
     property <float> s: root.body-w / (320 * root.u);
 
@@ -72,8 +71,8 @@ export component AppTile inherits Rectangle {
         height: root.body-h;
         data: root.data;
         border-radius: (12 + 2 * root.focus-t) * root.u;
-        border-width: root.large ? 1 * root.u : 0.75 * root.u;
-        border-color: root.large ? Theme.hairline-focus : Theme.hairline-14;
+        border-width: (0.75 + 0.25 * root.focus-t) * root.u;
+        border-color: Theme.text.with-alpha((36 + 41 * root.focus-t) / 255);
     }
 
     Text {
@@ -83,8 +82,8 @@ export component AppTile inherits Rectangle {
         height: root.body-h;
         text: root.data.label;
         color: Theme.text;
-        font-size: root.large ? 26 * root.u : 22 * root.u;
-        font-weight: root.large ? 600 : 500;
+        font-size: (22 + 4 * root.focus-t) * root.u;
+        font-weight: 500;
         overflow: elide;
         horizontal-alignment: center;
         vertical-alignment: center;
