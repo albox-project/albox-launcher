@@ -1,9 +1,9 @@
 #![cfg(feature = "renderer-software")]
-use albox_launcher::controller;
+use albox_launcher::controller::{self, format_date_text, LauncherHandles};
 use albox_launcher::debug::{self, DebugSink};
 use albox_launcher::dispatcher::{Command, Operation, Update};
-use albox_launcher::model::catalog_tiles;
-use albox_launcher::MainWindow;
+use albox_launcher::model::{catalog_tiles, TILE_PALETTE};
+use albox_launcher::{Elevation, FontProbe, MainWindow};
 use slint::platform::software_renderer::{
     MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType,
 };
@@ -12,20 +12,28 @@ use slint::{ComponentHandle, LogicalPosition, Model};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 thread_local! {
     static FAKE_TIME_MS: Cell<u64> = const { Cell::new(0) };
+    static LAST_WINDOW: RefCell<Option<Rc<MinimalSoftwareWindow>>> = const { RefCell::new(None) };
 }
 
-struct TestPlatform(Rc<MinimalSoftwareWindow>);
+struct TestPlatform;
 impl Platform for TestPlatform {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
-        Ok(self.0.clone())
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        LAST_WINDOW.with(|slot| *slot.borrow_mut() = Some(window.clone()));
+        Ok(window)
     }
     fn duration_since_start(&self) -> Duration {
         Duration::from_millis(FAKE_TIME_MS.get())
     }
+}
+
+fn last_window() -> Rc<MinimalSoftwareWindow> {
+    LAST_WINDOW.with(|slot| slot.borrow().clone().expect("no window"))
 }
 
 fn advance(delta: u64) {
@@ -41,9 +49,17 @@ fn press(w: &MinimalSoftwareWindow, k: Key) {
     w.dispatch_event(WindowEvent::KeyPressed { text: k.into() });
 }
 
+fn release(w: &MinimalSoftwareWindow, k: Key) {
+    w.dispatch_event(WindowEvent::KeyReleased { text: k.into() });
+}
+
+fn repeat(w: &MinimalSoftwareWindow, k: Key) {
+    w.dispatch_event(WindowEvent::KeyPressRepeated { text: k.into() });
+}
+
 fn tap(w: &MinimalSoftwareWindow, k: Key) {
     press(w, k);
-    w.dispatch_event(WindowEvent::KeyReleased { text: k.into() });
+    release(w, k);
 }
 
 fn click(w: &MinimalSoftwareWindow, x: f32, y: f32) {
@@ -59,24 +75,224 @@ fn click(w: &MinimalSoftwareWindow, x: f32, y: f32) {
     });
 }
 
+fn hover(w: &MinimalSoftwareWindow, x: f32, y: f32) {
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: LogicalPosition::new(x, y),
+    });
+}
+
+fn wheel(w: &MinimalSoftwareWindow, x: f32, y: f32, delta_y: f32) {
+    w.dispatch_event(WindowEvent::PointerScrolled {
+        position: LogicalPosition::new(x, y),
+        delta_x: 0.0,
+        delta_y,
+    });
+}
+
 fn sample_catalog(count: usize) -> Vec<albox_launcher::model::Tile> {
     let entries: Vec<_> = (0..count)
         .map(|i| {
+            let letter = char::from(b'a' + i as u8);
             serde_json::json!({
-                "id": format!("com.albox.app.a{i:02}"),
-                "name": format!("App {i}"),
+                "id": format!("com.albox.app.{letter}"),
+                "name": format!("App {}", letter.to_ascii_uppercase()),
             })
         })
         .collect();
     catalog_tiles(&serde_json::Value::Array(entries)).unwrap()
 }
 
-fn draw(window: &MinimalSoftwareWindow, w: usize, h: usize) -> Vec<PremultipliedRgbaColor> {
-    let mut pixels = vec![PremultipliedRgbaColor::default(); w * h];
+struct Frame {
+    pixels: Vec<PremultipliedRgbaColor>,
+    width: usize,
+    height: usize,
+}
+
+impl Frame {
+    fn rgb(&self, x: f32, y: f32) -> [u8; 3] {
+        let p = self.pixels[y as usize * self.width + x as usize];
+        [p.red, p.green, p.blue]
+    }
+
+    fn luma(&self, x: f32, y: f32) -> f32 {
+        luma(self.rgb(x, y))
+    }
+}
+
+fn luma([r, g, b]: [u8; 3]) -> f32 {
+    0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b)
+}
+
+fn amber([r, g, b]: [u8; 3]) -> bool {
+    r > 200 && g > 120 && b < 90
+}
+
+fn fill(k: usize) -> [u8; 3] {
+    let rgb = u32::from_str_radix(&TILE_PALETTE[k % TILE_PALETTE.len()][1..], 16).unwrap();
+    [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]
+}
+
+fn render(window: &MinimalSoftwareWindow) -> Frame {
+    let size = window.size();
+    let (width, height) = (size.width as usize, size.height as usize);
+    let mut pixels = vec![PremultipliedRgbaColor::default(); width * height];
+    window.request_redraw();
     window.draw_if_needed(|renderer| {
-        renderer.render(&mut pixels, w);
+        renderer.render(&mut pixels, width);
     });
-    pixels
+    Frame {
+        pixels,
+        width,
+        height,
+    }
+}
+
+struct App {
+    window: Rc<MinimalSoftwareWindow>,
+    ui: MainWindow,
+    handles: Rc<LauncherHandles>,
+    commands: Receiver<Command>,
+    log: Rc<RefCell<Vec<String>>>,
+    logging: Rc<Cell<bool>>,
+}
+
+/// The product's start state: wired, snapshot applied, warm-up over.
+fn start(width: u32, height: u32, apps: usize) -> App {
+    slint::platform::set_platform(Box::new(TestPlatform)).unwrap();
+    let ui = MainWindow::new().unwrap();
+    let window = last_window();
+    let (tx, commands) = std::sync::mpsc::sync_channel::<Command>(32);
+    let handles = controller::wire_window(&ui, tx);
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let logging = Rc::new(Cell::new(true));
+    debug::set_debug_sink(Some(DebugSink {
+        enabled: logging.clone(),
+        lines: log.clone(),
+    }));
+    window.set_size(slint::PhysicalSize::new(width, height));
+    ui.show().unwrap();
+    let app = App {
+        window,
+        ui,
+        handles,
+        commands,
+        log,
+        logging,
+    };
+    app.snapshot(apps);
+    render(&app.window);
+    advance(1100);
+    render(&app.window);
+    advance(400);
+    app
+}
+
+impl App {
+    fn snapshot(&self, apps: usize) {
+        self.handles.apply(
+            &self.ui,
+            Update::Snapshot {
+                tiles: sample_catalog(apps),
+                running: HashSet::from(["com.albox.app.a".into()]),
+            },
+        );
+    }
+
+    fn render(&self) -> Frame {
+        render(&self.window)
+    }
+
+    /// The same frame with every shadow drawn per frame switched off.
+    fn render_without_shadows(&self, still_too: bool) -> Frame {
+        let elevation = self.ui.global::<Elevation<'_>>();
+        elevation.set_live(false);
+        elevation.set_still(!still_too);
+        let frame = self.render();
+        elevation.set_live(true);
+        elevation.set_still(true);
+        frame
+    }
+
+    fn tap(&self, k: Key) {
+        tap(&self.window, k);
+        self.assert_single_focus();
+    }
+
+    /// Tap and let every animation finish.
+    fn key(&self, k: Key) {
+        self.tap(k);
+        settle();
+    }
+
+    /// The only way these tests open the grid; the Return is t = 0.
+    fn open_grid_by_keys(&self) {
+        tap(&self.window, Key::Menu);
+        advance(400);
+        press(&self.window, Key::DownArrow);
+        self.render();
+        tap(&self.window, Key::Return);
+        self.assert_single_focus();
+    }
+
+    fn assert_single_focus(&self) {
+        let ui = &self.ui;
+        let (menu, grid, widget) = (
+            ui.get_hamburger_focused(),
+            ui.get_grid_view(),
+            ui.get_widgets_focused(),
+        );
+        assert!(!(menu && widget), "menu button and widget both focused");
+        assert!(!(grid && widget), "widget focused behind the grid");
+        let zone = if menu {
+            0
+        } else if grid {
+            if ui.get_quick_focused() {
+                4
+            } else {
+                5
+            }
+        } else if widget {
+            if ui.get_widget_control() >= 0 {
+                2
+            } else {
+                1
+            }
+        } else {
+            3
+        };
+        assert_eq!(ui.get_focus_zone(), zone);
+        if !self.logging.get() {
+            return;
+        }
+        let kept = self.log.borrow().len();
+        self.handles.log_focus(ui);
+        let line = self.log.borrow_mut().split_off(kept).remove(0);
+        let section = [
+            "hamburger",
+            "widgets",
+            "widget_controls",
+            "apps",
+            "quick",
+            "grid",
+        ][zone as usize];
+        assert!(line.contains(&format!("section={section} ")), "{line}");
+    }
+
+    fn toast(&self) -> String {
+        self.ui.get_toast().to_string()
+    }
+
+    fn menu_rows(&self) -> usize {
+        self.ui.get_menu_items().row_count()
+    }
+
+    fn launched(&self) -> Option<String> {
+        self.commands.try_recv().ok().map(|c| c.id)
+    }
+
+    fn logged(&self, text: &str) -> bool {
+        self.log.borrow().iter().any(|line| line.contains(text))
+    }
 }
 
 fn assert_approx(name: &str, actual: f32, expected: f32) {
@@ -88,9 +304,9 @@ fn assert_approx(name: &str, actual: f32, expected: f32) {
 
 #[test]
 fn albox_4k_six_column_layout_and_navigation() {
-    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-    slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).unwrap();
+    slint::platform::set_platform(Box::new(TestPlatform)).unwrap();
     let ui = MainWindow::new().unwrap();
+    let window = last_window();
     let (tx, rx) = std::sync::mpsc::sync_channel::<Command>(16);
     let handles = controller::wire_window(&ui, tx);
     ui.show().unwrap();
@@ -121,10 +337,18 @@ fn albox_4k_six_column_layout_and_navigation() {
         assert_approx("hamburger-y", ui.get_hamburger_y(), cy + 44.0 * u);
         assert_approx("hamburger-w", ui.get_hamburger_width(), 56.0 * u);
         assert_approx("hamburger-h", ui.get_hamburger_height(), 56.0 * u);
-        assert_approx("status-x", ui.get_status_x(), cx + 1536.0 * u);
+        assert_approx(
+            "status-right",
+            ui.get_status_x() + ui.get_status_width(),
+            cx + 1856.0 * u,
+        );
         assert_approx("status-y", ui.get_status_y(), cy + 44.0 * u);
-        assert_approx("status-w", ui.get_status_width(), 320.0 * u);
-        assert_approx("status-h", ui.get_status_height(), 58.0 * u);
+        assert_approx(
+            "status-w",
+            ui.get_status_width(),
+            (320.0 * u).max(ui.get_status_need_width()),
+        );
+        assert_approx("status-h", ui.get_status_height(), 56.0 * u);
         assert_approx("row-x", ui.get_row_x(), cx + 64.0 * u);
         assert_approx("row-y", ui.get_row_y(), cy + 868.0 * u);
         assert_approx("row-w", ui.get_row_width(), 1792.0 * u);
@@ -146,7 +370,7 @@ fn albox_4k_six_column_layout_and_navigation() {
         &ui,
         Update::Snapshot {
             tiles: sample_catalog(20),
-            running: HashSet::from(["com.albox.app.a00".into()]),
+            running: HashSet::from(["com.albox.app.a".into()]),
         },
     );
     settle();
@@ -169,18 +393,18 @@ fn albox_4k_six_column_layout_and_navigation() {
     // 4. Home Up -> MediaWidget (slot 0); empty slots 1 & 2 are skipped.
     press(&window, Key::UpArrow);
     assert!(ui.get_widgets_focused());
-    assert_eq!(ui.get_widget_focused_index(), 0);
+    assert_eq!(ui.get_focus_zone(), 1);
     press(&window, Key::RightArrow);
-    assert_eq!(ui.get_widget_focused_index(), 0);
+    assert_eq!(ui.get_focus_zone(), 1);
     press(&window, Key::LeftArrow);
-    assert_eq!(ui.get_widget_focused_index(), 0);
+    assert_eq!(ui.get_focus_zone(), 1);
 
     // 5. Up from MediaWidget -> MenuButton (highlighted in Amber Signal #F5A524).
     press(&window, Key::UpArrow);
     assert!(ui.get_hamburger_focused());
     settle();
     let u = ui.get_u();
-    let pixels = draw(&window, 1280, 720);
+    let pixels = render(&window).pixels;
     let mx = (ui.get_hamburger_x() + 8.0 * u) as usize;
     let my = (ui.get_hamburger_y() + 28.0 * u) as usize;
     let mp = pixels[my * 1280 + mx];
@@ -198,12 +422,17 @@ fn albox_4k_six_column_layout_and_navigation() {
     assert!(!ui.get_side_menu_open());
     assert!(ui.get_grid_view());
     assert_eq!(ui.get_focused_index(), 0);
+    assert!(ui.get_quick_focused());
 
-    // Grid navigation: Down moves by 6 columns, Up on row 0 focuses MenuButton.
+    // Grid navigation: Quick access -> All apps by rows, Up back to Quick, then MenuButton.
+    press(&window, Key::DownArrow);
+    assert!(!ui.get_quick_focused());
     press(&window, Key::DownArrow);
     assert_eq!(ui.get_focused_index(), 6);
     press(&window, Key::UpArrow);
     assert_eq!(ui.get_focused_index(), 0);
+    press(&window, Key::UpArrow);
+    assert!(ui.get_quick_focused());
     press(&window, Key::UpArrow);
     assert!(ui.get_hamburger_focused());
     press(&window, Key::DownArrow);
@@ -214,7 +443,7 @@ fn albox_4k_six_column_layout_and_navigation() {
     tap(&window, Key::Return);
     let cmd = rx.try_recv().unwrap();
     assert_eq!(cmd.op, Operation::Launch);
-    assert_eq!(cmd.id, "com.albox.app.a00");
+    assert_eq!(cmd.id, "com.albox.app.a");
 
     ui.invoke_tile_context_menu(0);
     assert_eq!(ui.get_menu_items().row_count(), 4);
@@ -241,11 +470,1266 @@ fn albox_4k_six_column_layout_and_navigation() {
     );
     press(&window, Key::Home);
     assert!(ui.get_widgets_focused());
-    assert_eq!(ui.get_widget_focused_index(), 0);
+    assert_eq!(ui.get_focus_zone(), 1);
 
     // Debug sink recorded focus/drawer events.
     let recorded = debug_lines.borrow();
     assert!(recorded.iter().any(|l| l.starts_with("LAUNCHER_FOCUS")));
     assert!(recorded.iter().any(|l| l.starts_with("LAUNCHER_DRAWER")));
     debug::set_debug_sink(None);
+}
+
+#[test]
+fn grid_geometry_matches_the_design() {
+    let app = start(1280, 720, 20);
+    app.open_grid_by_keys();
+    settle();
+    for (w, h) in [(1280u32, 720u32), (1920, 1080), (3840, 2160)] {
+        app.window.set_size(slint::PhysicalSize::new(w, h));
+        let ui = &app.ui;
+        let u = ui.get_u();
+        let (cx, cy) = (ui.get_canvas_x(), ui.get_canvas_y());
+        assert_approx("quick row", ui.get_grid_quick_y(), cy + 182.0 * u);
+        assert_approx("row 0", ui.get_grid_row1_y(), cy + 438.0 * u);
+        assert_approx("pitch", ui.get_grid_row_pitch(), 190.0 * u);
+        assert_eq!(ui.get_grid_visible_rows(), 3);
+        for n in 0..3 {
+            let y = cy + (438.0 + 190.0 * n as f32) * u;
+            assert_approx("tile y", ui.invoke_tile_y(n * 6), y);
+        }
+        let frame = app.render();
+        // Quick tiles 1..5 at x 64u + 304u*k, and the pill at (936,1012)u 48x24u.
+        for k in 1..6usize {
+            // Probe the right edge: the focus shadow falls on the left neighbour edge.
+            let x = cx + (64.0 + 304.0 * k as f32 + 272.0) * u;
+            assert_eq!(frame.rgb(x - 3.0 * u, cy + 259.0 * u), fill(k), "{w}: {k}");
+            assert_ne!(frame.rgb(x + 3.0 * u, cy + 259.0 * u), fill(k), "{w}: {k}");
+        }
+        // The focused Quick(0) body spans (40,168)u 320x182u.
+        for (x, y) in [
+            (43.0, 220.0),
+            (357.0, 220.0),
+            (300.0, 171.0),
+            (300.0, 347.0),
+        ] {
+            assert_eq!(frame.rgb(cx + x * u, cy + y * u), fill(0), "{w}: {x},{y}");
+        }
+        for (x, y) in [
+            (37.0, 220.0),
+            (362.0, 220.0),
+            (300.0, 165.0),
+            (300.0, 353.0),
+        ] {
+            assert_ne!(frame.rgb(cx + x * u, cy + y * u), fill(0), "{w}: {x},{y}");
+        }
+        let off = app.render_without_shadows(false);
+        let dark = |x: f32, y: f32| off.luma(cx + x * u, cy + y * u) < 60.0;
+        assert!(
+            dark(942.0, 1024.0) && dark(978.0, 1024.0),
+            "{w}: scroll pill"
+        );
+        // Headings: ink in the 132u and 388u line boxes.
+        for top in [132.0, 388.0] {
+            let ink = (64..200).any(|x| {
+                (0..28).any(|y| off.luma(cx + x as f32 * u, cy + (top + y as f32) * u) > 235.0)
+            });
+            assert!(ink, "{w}: no heading at {top}u");
+        }
+    }
+}
+
+#[test]
+fn up_from_the_widget_highlights_only_the_menu_button() {
+    let app = start(1920, 1080, 20);
+    app.tap(Key::UpArrow);
+    app.tap(Key::UpArrow);
+    advance(400);
+    let frame = app.render();
+    let ui = &app.ui;
+    let above_card = frame.rgb(ui.get_card_x() + 288.0, ui.get_card_y() - 6.0);
+    assert!(
+        !amber(above_card),
+        "widget still highlighted: {above_card:?}"
+    );
+    let button = frame.rgb(ui.get_hamburger_x() + 6.0, ui.get_hamburger_y() + 28.0);
+    assert!(amber(button), "menu button not highlighted: {button:?}");
+    assert_eq!(ui.get_focus_zone(), 0);
+    assert!(!ui.get_widgets_focused());
+}
+
+/// Body size of a tile: the run of its fill through two clear lines, plus the border.
+/// The software renderer draws no 0.75 px border, so a resting tile adds none.
+fn body_size(frame: &Frame, cx: f32, cy: f32, colour: [u8; 3], border: f32) -> [f32; 4] {
+    let near = |p: [u8; 3]| p.iter().zip(colour).all(|(a, b)| a.abs_diff(b) <= 2);
+    let run = |at: &dyn Fn(i32) -> bool| {
+        let mut lo = 0;
+        while at(lo - 1) {
+            lo -= 1;
+        }
+        let mut hi = 0;
+        while at(hi + 1) {
+            hi += 1;
+        }
+        (lo as f32, (hi + 1) as f32)
+    };
+    let (x0, x1) = run(&|d| near(frame.rgb(cx + d as f32, cy - 50.0)));
+    let (y0, y1) = run(&|d| near(frame.rgb(cx + 110.0, cy + d as f32)));
+    [
+        x1 - x0 + 2.0 * border,
+        y1 - y0 + 2.0 * border,
+        cx + (x0 + x1) / 2.0,
+        cy + (y0 + y1) / 2.0,
+    ]
+}
+
+/// Right move from tile 0 to tile 1 in a row whose rest top is `row_y`.
+fn check_growth(app: &App, row_y: f32, probe: f32, threshold: f32, name: &str) {
+    app.render();
+    app.tap(Key::RightArrow);
+    let row_x = app.ui.get_row_x();
+    let cy = row_y + 77.0;
+    let centre = |k: f32| row_x + k * 304.0 + 136.0;
+    advance(100);
+    app.render();
+    let off = app.render_without_shadows(false);
+    // Neither end state (272 or 320) can measure inside this range.
+    let [w, ..] = body_size(&off, centre(1.0), cy, fill(1), 1.0);
+    println!("{name}: width at 100 ms is {w}");
+    assert!(
+        (276.0..=316.0).contains(&w),
+        "{name}: width at 100 ms is {w}"
+    );
+    advance(300);
+    let live = app.render();
+    let off = app.render_without_shadows(false);
+    let [w, h, x, y] = body_size(&off, centre(1.0), cy, fill(1), 1.0);
+    assert!(
+        (w - 320.0).abs() <= 1.0 && (h - 182.0).abs() <= 1.0,
+        "{name}: {w}x{h}"
+    );
+    assert!(
+        (x - centre(1.0)).abs() <= 1.0 && (y - cy).abs() <= 1.0,
+        "{name}: {x},{y}"
+    );
+    let [w, h, ..] = body_size(&off, centre(0.0), cy, fill(0), 0.0);
+    assert!(
+        (w - 272.0).abs() <= 1.0 && (h - 154.0).abs() <= 1.0,
+        "{name}: {w}x{h}"
+    );
+    // The focus shadow is drawn over the right neighbour.
+    let px = row_x + 2.0 * 304.0 + probe;
+    let darkening = off.luma(px, cy - 50.0) - live.luma(px, cy - 50.0);
+    println!("{name}: neighbour shadow D={darkening:.1} at {probe}u");
+    assert!(darkening >= threshold, "{name}: D={darkening}");
+}
+
+#[test]
+fn focused_tile_grows_from_its_centre() {
+    let app = start(1920, 1080, 20);
+    check_growth(&app, app.ui.get_row_y(), 3.0, 6.0, "home");
+    app.open_grid_by_keys();
+    advance(400);
+    check_growth(&app, app.ui.get_grid_quick_y(), 3.0, 3.0, "grid");
+}
+
+/// Pixels 2u or more inside the card border must look as they do without shadows.
+fn assert_no_inner_frame(app: &App, scene: &str, grow: f32) {
+    let ui = &app.ui;
+    let live = app.render();
+    let off = app.render_without_shadows(true);
+    // A focused card is 8u wider than the rest card on each side, and its 90%
+    // fill lets a trace of the cached rest shadow through in that strip. There
+    // only the shadows drawn per frame are compared.
+    let per_frame = app.render_without_shadows(false);
+    let (left, side) = (ui.get_card_x() - grow, ui.get_card_width() + 2.0 * grow);
+    let top = ui.get_card_y() - grow + ui.get_home_shift();
+    let mut probes = 0;
+    // Border (up to 4u) plus 2u, then across the unpainted part of the ring.
+    for depth in [6.0, 10.0, 17.0, 21.0] {
+        for along in [40.0, side / 4.0, side / 2.0, side - 40.0] {
+            for (x, y) in [
+                (left + along, top + depth),
+                (left + along, top + side - 1.0 - depth),
+                (left + depth, top + along),
+                (left + side - 1.0 - depth, top + along),
+            ] {
+                if y < 0.0 {
+                    continue;
+                }
+                let off = if depth < grow + 2.0 { &per_frame } else { &off };
+                let (a, b) = (live.rgb(x, y), off.rgb(x, y));
+                assert!(
+                    a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 2),
+                    "{scene}: ({x}, {y}) {a:?} without shadows {b:?}"
+                );
+                probes += 1;
+            }
+        }
+    }
+    assert!(probes >= 16, "{scene}: {probes} probes");
+}
+
+#[test]
+fn media_card_has_no_inner_frame() {
+    let app = start(1920, 1080, 20);
+    assert_no_inner_frame(&app, "rest", 0.0);
+    app.key(Key::UpArrow);
+    assert_no_inner_frame(&app, "level 1", 8.0);
+    app.key(Key::Return);
+    assert_no_inner_frame(&app, "level 2", 8.0);
+    app.key(Key::Escape);
+    app.key(Key::DownArrow);
+    app.open_grid_by_keys();
+    settle();
+    app.render();
+    app.tap(Key::Home);
+    advance(190);
+    assert!(app.ui.get_home_shift() < -100.0);
+    assert_no_inner_frame(&app, "mid push", 0.0);
+}
+
+#[test]
+fn media_controls_follow_ok_left_right_back() {
+    let app = start(1920, 1080, 20);
+    app.tap(Key::UpArrow);
+    advance(400);
+    app.tap(Key::Return);
+    assert_eq!(app.ui.get_widget_control(), 1);
+    advance(400);
+    let frame = app.render();
+    // Focused card (56,152)u; pause centre (352,668)u, previous (262,668)u.
+    assert!(
+        amber(frame.rgb(352.0, 686.0)),
+        "{:?}",
+        frame.rgb(352.0, 686.0)
+    );
+    assert!(
+        !amber(frame.rgb(262.0, 686.0)),
+        "{:?}",
+        frame.rgb(262.0, 686.0)
+    );
+    app.tap(Key::RightArrow);
+    assert_eq!(app.ui.get_widget_control(), 2);
+    app.tap(Key::RightArrow);
+    assert_eq!(app.ui.get_widget_control(), 2);
+    for _ in 0..3 {
+        app.tap(Key::LeftArrow);
+    }
+    assert_eq!(app.ui.get_widget_control(), 0);
+    // A repeated OK is not a second press.
+    repeat(&app.window, Key::Return);
+    assert!(!app.logged("op=media_"));
+    app.tap(Key::Return);
+    assert!(app.logged("LAUNCHER_ACTION op=media_previous"));
+    assert_eq!(app.launched(), None);
+    app.tap(Key::UpArrow);
+    app.tap(Key::DownArrow);
+    assert_eq!(app.ui.get_widget_control(), 0);
+    app.tap(Key::Escape);
+    assert_eq!(app.ui.get_widget_control(), -1);
+    assert!(app.ui.get_widgets_focused());
+    app.tap(Key::Escape);
+    assert_eq!(app.ui.get_focus_zone(), 1);
+}
+
+#[test]
+fn home_to_grid_push_has_no_opacity() {
+    let app = start(1920, 1080, 20);
+    let ui = &app.ui;
+    let (card_x, card_y) = (ui.get_card_x(), ui.get_card_y());
+    let shadow = |time: &str| {
+        let y = card_y + 582.0 + ui.get_home_shift();
+        let x = card_x + 288.0;
+        let on = app.render().luma(x, y);
+        let off = app.render_without_shadows(true).luma(x, y);
+        println!(
+            "widget shadow {time}: off={off:.1} D={:.1} y={y:.0}",
+            off - on
+        );
+        assert!(off - on >= (0.12 * off).max(4.0), "{time}: {on} vs {off}");
+    };
+    shadow("home");
+
+    app.open_grid_by_keys();
+    let mut at = 0;
+    for time in [50, 120, 190, 330] {
+        advance(time - at);
+        at = time;
+        if time == 120 {
+            shadow("open 120");
+            continue;
+        }
+        let frame = app.render();
+        let drawer_edge = if ui.get_drawer_t() > 0.0 {
+            ui.get_drawer_x() + 480.0 + 66.0
+        } else {
+            0.0
+        };
+        let visible = |x: f32, y: f32| {
+            let status = x >= ui.get_status_x() && (44.0..100.0).contains(&y);
+            let button = (64.0..120.0).contains(&x) && (44.0..100.0).contains(&y);
+            (0.0..1920.0).contains(&x)
+                && (0.0..1080.0).contains(&y)
+                && x >= drawer_edge
+                && !status
+                && !button
+        };
+        let shift = ui.get_home_shift();
+        let mut probes = [0; 3];
+        let mut probe = |group: usize, x: f32, y: f32, app_index: usize| {
+            if visible(x, y) {
+                assert_eq!(
+                    frame.rgb(x, y),
+                    fill(app_index),
+                    "{time} ms, group {group}, app {app_index} at {x},{y}"
+                );
+                probes[group] += 1;
+            }
+        };
+        for k in 0..6usize {
+            let x = ui.get_row_x() + 304.0 * k as f32 + 136.0;
+            probe(0, x, ui.get_row_y() + shift + 27.0, k);
+            probe(1, x, ui.get_grid_quick_y() + shift + 1080.0 + 27.0, k);
+        }
+        for i in 0..18usize {
+            let x = ui.invoke_tile_x(i as i32) + 136.0;
+            probe(2, x, ui.invoke_tile_y(i as i32) + 27.0, i);
+        }
+        println!("{time} ms probes (home, quick, all): {probes:?}");
+        match time {
+            50 => assert!(probes[0] >= 5),
+            190 => assert!(probes[0] >= 5 && probes[1] >= 5 && probes[2] >= 5),
+            _ => assert!(probes[1] >= 5 && probes[2] >= 15),
+        }
+        if time == 190 {
+            shadow("open 190");
+        }
+    }
+    advance(70);
+    app.render();
+    app.tap(Key::Home);
+    advance(190);
+    shadow("close 190");
+    advance(140);
+    shadow("close 330");
+    advance(400);
+    shadow("home after");
+}
+
+#[test]
+fn drawer_covers_the_focused_tile() {
+    let app = start(1920, 1080, 20);
+    app.open_grid_by_keys();
+    advance(400);
+    app.render();
+    app.tap(Key::Menu);
+    advance(400);
+    let frame = app.render();
+    let luma = frame.luma(200.0, 240.0);
+    assert!(luma < 40.0, "tile shows over the drawer: {luma}");
+    let rows = Rc::new(Cell::new(0));
+    let tiles = Rc::new(Cell::new(0));
+    let (seen_rows, seen_tiles) = (rows.clone(), tiles.clone());
+    app.ui.on_side_menu_clicked(move |k| {
+        assert_eq!(k, 1);
+        seen_rows.set(seen_rows.get() + 1);
+    });
+    app.ui
+        .on_tile_clicked(move |_| seen_tiles.set(seen_tiles.get() + 1));
+    click(&app.window, 200.0, 240.0);
+    assert_eq!((rows.get(), tiles.get()), (1, 0));
+}
+
+/// Area in square u of a live shadow: its mask, minus the hole of a ring.
+fn drawn_area(mask: &str) -> f32 {
+    let ring = |w: f32, h: f32, bw: f32, bh: f32, inset: f32| {
+        4.0 * (w * h - (bw - 2.0 * inset) * (bh - 2.0 * inset))
+    };
+    match mask {
+        "tile-home-focus" => ring(208.0, 139.0, 160.0, 91.0, 7.0),
+        "tile-grid-focus" => ring(194.0, 125.0, 160.0, 91.0, 7.0),
+        "widget-rest" => ring(328.0, 328.0, 288.0, 288.0, 9.0),
+        "widget-focus-extra" => ring(350.0, 350.0, 296.0, 296.0, 9.0),
+        "menu-focus-extra" => 4.0 * 68.0 * 68.0,
+        "drawer-edge" => 66.0 * 1080.0,
+        "drawer-row-focus" => 4.0 * 210.0 * 44.0,
+        "scroll-pill" => 4.0 * 46.0 * 35.0,
+        _ => unreachable!("{mask}"),
+    }
+}
+
+#[test]
+fn live_shadow_pixels_stay_under_the_cap() {
+    let app = start(1720, 1440, 20);
+    let measure = |name: &str, masks: &[&str]| {
+        let live = app.render();
+        let off = app.render_without_shadows(false);
+        let visible = live
+            .pixels
+            .iter()
+            .zip(&off.pixels)
+            .filter(|(a, b)| {
+                a.red.abs_diff(b.red) > 2
+                    || a.green.abs_diff(b.green) > 2
+                    || a.blue.abs_diff(b.blue) > 2
+            })
+            .count();
+        let u = app.ui.get_u();
+        let area: f32 = masks.iter().map(|m| drawn_area(m)).sum::<f32>() * u * u;
+        println!("scene={name} visible={visible} drawn<={area:.0}");
+        assert!(visible <= 300_000, "{name}: {visible}");
+    };
+    // Start from the named state: settled and rendered once.
+    let rest = || {
+        advance(500);
+        app.render();
+    };
+
+    rest();
+    app.tap(Key::RightArrow);
+    advance(100);
+    measure("home_app_move", &["tile-home-focus", "tile-home-focus"]);
+
+    app.tap(Key::Home);
+    advance(400);
+    app.tap(Key::UpArrow);
+    rest();
+    app.tap(Key::DownArrow);
+    advance(100);
+    measure("widget_to_app", &["widget-focus-extra", "tile-home-focus"]);
+
+    rest();
+    app.tap(Key::UpArrow);
+    advance(100);
+    measure("app_to_widget", &["widget-focus-extra", "tile-home-focus"]);
+
+    rest();
+    app.tap(Key::UpArrow);
+    advance(100);
+    measure(
+        "widget_to_menu",
+        &["widget-focus-extra", "menu-focus-extra"],
+    );
+
+    app.tap(Key::DownArrow);
+    rest();
+    app.tap(Key::Menu);
+    advance(170);
+    measure(
+        "drawer_open",
+        &["widget-focus-extra", "drawer-edge", "drawer-row-focus"],
+    );
+
+    app.tap(Key::Menu);
+    advance(400);
+    app.tap(Key::DownArrow);
+    rest();
+    app.open_grid_by_keys();
+    advance(190);
+    measure(
+        "grid_open",
+        &[
+            "drawer-edge",
+            "drawer-row-focus",
+            "widget-rest",
+            "tile-grid-focus",
+            "tile-home-focus",
+            "scroll-pill",
+        ],
+    );
+
+    rest();
+    app.tap(Key::RightArrow);
+    advance(100);
+    measure(
+        "grid_quick_move",
+        &["tile-grid-focus", "tile-grid-focus", "scroll-pill"],
+    );
+}
+
+/// Alpha plane of a committed mask.
+fn mask(name: &str) -> (usize, usize, Vec<u8>) {
+    let path = format!("{}/assets/shadows/{name}", env!("CARGO_MANIFEST_DIR"));
+    let image = slint::Image::load_from_path(path.as_ref()).unwrap();
+    let pixels = image.to_rgba8().unwrap();
+    let alpha = pixels.as_slice().iter().map(|p| p.a).collect();
+    (pixels.width() as usize, pixels.height() as usize, alpha)
+}
+
+#[test]
+fn shadow_masks_match_their_spec() {
+    let over = |a: f32, b: f32| 1.0 - (1.0 - a) * (1.0 - b);
+    let extra = |focus: f32, rest: f32| (focus - rest) / (1.0 - rest);
+    // name, size, body centre in source px, design alpha.
+    let deep = [
+        (
+            "tile-home-focus.png",
+            (208, 139),
+            (104, 62),
+            over(0.56, 0.36),
+        ),
+        ("tile-grid-focus.png", (194, 125), (97, 57), 0.48),
+        ("menu-rest.png", (50, 51), (25, 23), 0.36),
+        (
+            "menu-focus-extra.png",
+            (68, 68),
+            (34, 30),
+            extra(over(0.56, 0.42), 0.36),
+        ),
+        ("status-rest.png", (129, 51), (64, 23), 0.34),
+        ("drawer-row-focus.png", (210, 44), (105, 20), 0.36),
+        ("control-focus.png", (48, 49), (24, 22), over(0.48, 0.40)),
+    ];
+    for (name, size, (x, y), expected) in deep {
+        let (w, h, alpha) = mask(name);
+        assert_eq!((w, h), size, "{name}");
+        assert_eq!(alpha[0], 0, "{name}: corner");
+        let got = f32::from(alpha[y * w + x]);
+        println!(
+            "{name}: centre alpha {got} expected {:.1}",
+            expected * 255.0
+        );
+        assert!((got - expected * 255.0).abs() <= 3.0, "{name}: {got}");
+    }
+
+    // The media card masks are empty under the card and start right outside it.
+    // name, size, card rect in source px, design alpha.
+    let cards = [
+        ("widget-rest.png", (328, 328), (20, 15, 288), 0.36),
+        (
+            "widget-focus-extra.png",
+            (350, 350),
+            (27, 20, 296),
+            extra(over(0.56, 0.24), 0.36),
+        ),
+    ];
+    for (name, size, (x, y, side), design) in cards {
+        let (w, h, alpha) = mask(name);
+        assert_eq!((w, h), size, "{name}");
+        assert_eq!(alpha[0], 0, "{name}: corner");
+        let at = |x: usize, y: usize| alpha[y * w + x];
+        let mid = x + side / 2;
+        let (top, bottom, left) = (y, y + side - 1, x);
+        for inside in [(mid, y + side / 2), (mid, top), (mid, bottom), (left, mid)] {
+            assert_eq!(at(inside.0, inside.1), 0, "{name}: inside {inside:?}");
+        }
+        let below = f32::from(at(mid, bottom + 1));
+        println!("{name}: alpha just below the card {below}");
+        assert!(
+            below >= 0.5 * design * 255.0 && below <= design * 255.0,
+            "{name}: {below}"
+        );
+        assert!(at(left - 1, y + side / 2) > 0, "{name}: left of the card");
+    }
+
+    let (w, h, pill) = mask("scroll-pill.png");
+    assert_eq!((w, h, pill[0]), (46, 35, 0));
+    let limit = (0.36f32 * 255.0).ceil() as u8;
+    assert!((1..=limit).contains(pill.iter().max().unwrap()));
+    // Body centre (23,15) moved down by the 2.5 px offset.
+    let row: Vec<u8> = (0..w).map(|x| pill[17 * w + x]).collect();
+    let column: Vec<u8> = (0..h).map(|y| pill[y * w + 23]).collect();
+    for (line, centre) in [(&row, 23), (&column, 17)] {
+        assert!(line[..=centre].windows(2).all(|p| p[0] <= p[1]), "{line:?}");
+        assert!(
+            line[centre + 1..].windows(2).all(|p| p[0] >= p[1]),
+            "{line:?}"
+        );
+    }
+
+    let (w, h, edge) = mask("drawer-edge.png");
+    assert_eq!((w, h), (33, 1));
+    let limit = (0.55f32 * 255.0).ceil() as u8;
+    assert!((1..=limit).contains(&edge[0]));
+    assert!(edge.windows(2).all(|p| p[0] >= p[1]), "{edge:?}");
+}
+
+const STATUS_FLAGS: [(u8, [bool; 3]); 3] = [
+    (0, [false, false, false]),
+    (2, [true, true, false]),
+    (3, [true, true, true]),
+];
+
+fn set_status(ui: &MainWindow, [bluetooth, wifi, ethernet]: [bool; 3]) {
+    ui.set_status_bluetooth(bluetooth);
+    ui.set_status_wifi(wifi);
+    ui.set_status_ethernet(ethernet);
+}
+
+/// Invariants of the pill that hold for any text.
+fn assert_status_frame(ui: &MainWindow) {
+    assert!(ui.get_status_need_width() <= ui.get_status_width() + 0.25);
+    assert_approx(
+        "time right edge",
+        ui.get_status_time_x() + ui.get_status_time_width(),
+        ui.get_status_width() - ui.get_status_right_padding(),
+    );
+    assert_approx(
+        "pill right edge",
+        ui.get_status_x() + ui.get_status_width(),
+        ui.get_canvas_x() + 1856.0,
+    );
+    assert_approx("y", ui.get_status_y(), ui.get_canvas_y() + 44.0);
+    assert_approx("height", ui.get_status_height(), 56.0);
+}
+
+#[test]
+fn status_bar_geometry_follows_the_icon_count() {
+    let app = start(1920, 1080, 6);
+    let ui = &app.ui;
+    assert_eq!(ui.get_status_icon_count(), 2);
+    ui.set_date_text("Fri 1 Jul".into());
+    ui.set_clock_text("1:11".into());
+    for (n, flags) in STATUS_FLAGS {
+        set_status(ui, flags);
+        let frame = app.render();
+        let (width, divider, date, padding) = match n {
+            0 => (214.0, None, 24.0, 24.0),
+            2 => (320.0, Some(110.0), 129.0, 25.0),
+            _ => (362.0, Some(152.0), 171.0, 25.0),
+        };
+        println!(
+            "n={n} width={} need={}",
+            ui.get_status_width(),
+            ui.get_status_need_width()
+        );
+        assert_approx("width", ui.get_status_width(), width);
+        assert_approx("date x", ui.get_status_date_x(), date);
+        assert_approx("padding", ui.get_status_right_padding(), padding);
+        if let Some(divider) = divider {
+            assert_approx("divider x", ui.get_status_divider_x(), divider);
+        }
+        assert_status_frame(ui);
+        if n == 3 {
+            let (x, y) = (ui.get_status_x(), ui.get_status_y());
+            let pill = frame.luma(x + 10.0, y + 28.0);
+            for i in 0..3 {
+                let left = x + 24.0 + 42.0 * i as f32;
+                let drawn = (0..26).any(|dx| {
+                    (0..26)
+                        .any(|dy| frame.luma(left + dx as f32, y + 15.0 + dy as f32) >= pill + 60.0)
+                });
+                assert!(drawn, "icon {i} missing");
+            }
+        }
+    }
+}
+
+/// Ink columns of a line rendered where nothing can clip it.
+fn probe_ink(probe: &FontProbe, window: &MinimalSoftwareWindow, threshold: f32) -> (usize, usize) {
+    let frame = render(window);
+    let columns: Vec<usize> = (0..frame.width)
+        .filter(|&x| (0..frame.height).any(|y| frame.luma(x as f32, y as f32) >= threshold))
+        .collect();
+    assert!(!columns.is_empty(), "no ink for {}", probe.get_text());
+    (columns[0], *columns.last().unwrap())
+}
+
+#[test]
+fn status_text_never_clips_or_overlaps() {
+    let app = start(1920, 1080, 6);
+    let ui = &app.ui;
+    let probe = FontProbe::new().unwrap();
+    let probe_window = last_window();
+    probe_window.set_size(slint::PhysicalSize::new(300, 60));
+    probe.show().unwrap();
+    probe.set_size(21.0);
+    probe.set_font_family("Plus Jakarta Sans".into());
+    let measure = |text: &str, weight: i32| {
+        probe.set_text(text.into());
+        probe.set_font_weight(weight);
+        let (first, last) = probe_ink(&probe, &probe_window, 60.0);
+        last - first + 1
+    };
+
+    ui.set_date_text("Wed 28 Dec".into());
+    ui.set_clock_text("23:59".into());
+    for (n, flags) in STATUS_FLAGS {
+        set_status(ui, flags);
+        let frame = app.render();
+        let (date_x, formula) = match n {
+            0 => (24.0, 214.0),
+            2 => (129.0, 320.0),
+            _ => (171.0, 362.0),
+        };
+        assert_approx("date x", ui.get_status_date_x(), date_x);
+        assert!(date_x + ui.get_status_date_width() + 12.0 <= ui.get_status_time_x() + 0.25);
+        assert_approx(
+            "width",
+            ui.get_status_width(),
+            ui.get_status_need_width().max(formula),
+        );
+        assert!(ui.get_status_time_slot() >= ui.get_status_time_width() - 0.25);
+        assert_status_frame(ui);
+
+        let (x, y) = (ui.get_status_x(), ui.get_status_y());
+        let pill = frame.luma(x + 10.0, y + 28.0);
+        let inked = |from: f32, to: f32| -> (usize, usize) {
+            let columns: Vec<usize> = (from as usize..to as usize)
+                .filter(|&c| (15..41).any(|r| frame.luma(c as f32, y + r as f32) >= pill + 60.0))
+                .collect();
+            (columns[0], *columns.last().unwrap())
+        };
+        let time_x = x + ui.get_status_time_x();
+        let date = inked(x + ui.get_status_date_x() - 2.0, time_x - 1.0);
+        let time = inked(time_x - 2.0, x + ui.get_status_width() - 5.0);
+        let (date_w, time_w) = (date.1 - date.0 + 1, time.1 - time.0 + 1);
+        let (date_probe, time_probe) = (measure("Wed 28 Dec", 500), measure("23:59", 700));
+        println!(
+            "n={n} date ink {date_w}/{date_probe} time ink {time_w}/{time_probe} gap {} right {}",
+            time.0 - date.1,
+            x + ui.get_status_width() - time.1 as f32
+        );
+        assert!(date_w.abs_diff(date_probe) <= 1, "date cut");
+        assert!(time_w.abs_diff(time_probe) <= 1, "time cut");
+        assert!(time.0 - date.1 >= 8, "date and time collide");
+        assert!(x + ui.get_status_width() - time.1 as f32 >= 20.0);
+    }
+
+    set_status(ui, [true, true, false]);
+    let mut sizes = Vec::new();
+    for clock in ["20:00", "1:11", "23:59"] {
+        ui.set_clock_text(clock.into());
+        app.render();
+        sizes.push((ui.get_status_width(), ui.get_status_time_slot()));
+        println!(
+            "{clock}: time width {} slot {} pill {}",
+            ui.get_status_time_width(),
+            ui.get_status_time_slot(),
+            ui.get_status_width()
+        );
+    }
+    for (width, slot) in &sizes[1..] {
+        assert!((width - sizes[0].0).abs() < 0.5 && (slot - sizes[0].1).abs() < 0.5);
+    }
+    ui.set_date_text("Sat 26 Dec".into());
+    ui.set_clock_text("18:19".into());
+    for (n, flags) in STATUS_FLAGS {
+        set_status(ui, flags);
+        app.render();
+        println!(
+            "n={n} \"Sat 26 Dec\"={} \"18:19\"={} slot={} pill={}",
+            ui.get_status_date_width(),
+            ui.get_status_time_width(),
+            ui.get_status_time_slot(),
+            ui.get_status_width()
+        );
+        assert_status_frame(ui);
+    }
+}
+
+#[test]
+fn date_text_reads_day_then_month() {
+    assert_eq!(format_date_text(6, 26, 11), "Sat 26 Dec");
+    assert_eq!(format_date_text(1, 5, 0), "Mon 5 Jan");
+    assert_eq!(format_date_text(7, 1, 0), "Sat 26 Dec");
+    assert_eq!(format_date_text(0, 1, 12), "Sat 26 Dec");
+    let text = controller::local_date_text();
+    assert!(!text.contains(','));
+    let parts: Vec<&str> = text.split(' ').collect();
+    assert_eq!(parts.len(), 3, "{text}");
+    assert!(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].contains(&parts[0]));
+    assert!((1..=31).contains(&parts[1].parse::<u32>().unwrap()));
+    assert!(
+        ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+            .contains(&parts[2])
+    );
+    slint::platform::set_platform(Box::new(TestPlatform)).unwrap();
+    assert_eq!(MainWindow::new().unwrap().get_date_text(), "Sat 26 Dec");
+}
+
+#[test]
+fn media_art_matches_the_exports() {
+    slint::platform::set_platform(Box::new(TestPlatform)).unwrap();
+    for (name, w, h) in [("art-rest.png", 992, 580), ("art-focus.png", 1008, 600)] {
+        let path = format!("{}/assets/media/{name}", env!("CARGO_MANIFEST_DIR"));
+        let image = slint::Image::load_from_path(path.as_ref()).unwrap();
+        let pixels = image.to_rgba8().unwrap();
+        assert_eq!((pixels.width(), pixels.height()), (w, h), "{name}");
+        let at = |x: u32, y: u32| pixels.as_slice()[(y * w + x) as usize].a;
+        assert_eq!((at(0, 0), at(w / 2, h / 2)), (0, 255), "{name}");
+    }
+}
+
+#[test]
+fn font_weights_render_from_the_variable_file() {
+    slint::platform::set_platform(Box::new(TestPlatform)).unwrap();
+    let probe = FontProbe::new().unwrap();
+    let window = last_window();
+    window.set_size(slint::PhysicalSize::new(400, 90));
+    probe.show().unwrap();
+    let ink = |family: &str, weight: i32| {
+        probe.set_font_family(family.into());
+        probe.set_font_weight(weight);
+        let frame = render(&window);
+        let sum: u64 = frame.pixels.iter().map(|p| u64::from(p.red)).sum();
+        (sum, frame.pixels.iter().map(|p| p.red).collect::<Vec<_>>())
+    };
+    let weights = [400, 500, 600, 700].map(|w| ink("Plus Jakarta Sans", w));
+    let sums: Vec<u64> = weights.iter().map(|w| w.0).collect();
+    println!("ink sums 400..700: {sums:?}");
+    assert!(sums.windows(2).all(|p| p[0] < p[1]), "{sums:?}");
+    assert_ne!(weights[0].1, ink("DejaVu Sans", 400).1);
+}
+
+#[test]
+fn clock_and_date_are_wired_and_refresh() {
+    let before = controller::local_time_text();
+    let app = start(1280, 720, 1);
+    let time = app.ui.get_clock_text();
+    assert!(time == before.as_str() || time == controller::local_time_text().as_str());
+    assert_eq!(
+        app.ui.get_date_text(),
+        controller::local_date_text().as_str()
+    );
+    // The timer was started at time 0 and fires every 30 s.
+    app.ui.set_clock_text("99:99".into());
+    advance(29_999 - FAKE_TIME_MS.get());
+    assert_eq!(app.ui.get_clock_text(), "99:99");
+    for period in 1..=2 {
+        app.ui.set_clock_text("99:99".into());
+        let before = controller::local_time_text();
+        advance(30_000 * period - FAKE_TIME_MS.get());
+        let time = app.ui.get_clock_text();
+        assert!(time == before.as_str() || time == controller::local_time_text().as_str());
+    }
+}
+
+#[test]
+fn drawer_opens_navigates_and_shields_the_tiles() {
+    let app = start(1720, 1440, 20);
+    let ui = &app.ui;
+    app.key(Key::Menu);
+    assert!(ui.get_side_menu_open());
+    assert_approx("drawer anchor", ui.get_drawer_x(), ui.get_canvas_x());
+    app.key(Key::UpArrow);
+    assert_eq!(ui.get_menu_selected(), 0);
+    for _ in 0..5 {
+        app.key(Key::DownArrow);
+    }
+    assert_eq!(ui.get_menu_selected(), 3);
+    for close in [Key::Escape, Key::Backspace] {
+        if !ui.get_side_menu_open() {
+            app.key(Key::Menu);
+        }
+        app.key(close);
+        assert!(!ui.get_side_menu_open());
+    }
+    for (row, message) in [(2, "Widgets"), (3, "Settings")] {
+        app.key(Key::Menu);
+        for _ in 0..row {
+            app.key(Key::DownArrow);
+        }
+        app.key(Key::Return);
+        assert!(!ui.get_side_menu_open());
+        assert_eq!(app.toast(), format!("{message} are not available yet"));
+        advance(controller::TOAST_MS);
+        assert_eq!(app.toast(), "");
+    }
+
+    // Clicks and the wheel behind the open drawer reach no tile.
+    app.key(Key::Menu);
+    let u = ui.get_u();
+    let calls = Rc::new(Cell::new(0));
+    let (a, b, c) = (calls.clone(), calls.clone(), calls.clone());
+    ui.on_tile_clicked(move |_| a.set(a.get() + 1));
+    ui.on_tile_hovered(move |_| b.set(b.get() + 1));
+    ui.on_tile_scrolled(move |_| c.set(c.get() + 1));
+    let x = ui.get_row_x() + 3.0 * ui.get_tile_pitch() + 100.0 * u;
+    let y = ui.get_row_y() + 60.0 * u;
+    click(&app.window, x, y);
+    wheel(&app.window, x, y, -60.0);
+    assert_eq!(calls.get(), 0);
+
+    app.key(Key::DownArrow);
+    app.key(Key::Return);
+    assert!(ui.get_grid_view());
+    app.key(Key::Home);
+    assert!(!ui.get_grid_view());
+}
+
+#[test]
+fn return_is_owned_and_a_hold_opens_the_menu() {
+    let app = start(1920, 1080, 6);
+    let ui = &app.ui;
+    let hold = controller::HOLD_MS;
+
+    // A repeated Return without an owned press does nothing.
+    for enter in [&[Key::Menu][..], &[Key::UpArrow, Key::UpArrow][..], &[][..]] {
+        for k in enter {
+            app.key(*k);
+        }
+        let open = ui.get_side_menu_open();
+        repeat(&app.window, Key::Return);
+        advance(hold + 1);
+        release(&app.window, Key::Return);
+        assert_eq!((ui.get_side_menu_open(), app.menu_rows()), (open, 0));
+        assert_eq!(app.launched(), None);
+        app.key(Key::Home);
+    }
+
+    // Short press launches on release.
+    press(&app.window, Key::Return);
+    assert_eq!(app.launched(), None);
+    release(&app.window, Key::Return);
+    assert_eq!(app.launched().as_deref(), Some("com.albox.app.a"));
+    advance(hold + 1);
+    assert_eq!(app.menu_rows(), 0);
+    ui.set_mode(0);
+
+    // Long press opens the menu; neither repeat nor release launches.
+    press(&app.window, Key::Return);
+    advance(hold + 1);
+    assert_eq!(app.menu_rows(), 4);
+    repeat(&app.window, Key::Return);
+    release(&app.window, Key::Return);
+    assert_eq!((app.menu_rows(), app.launched()), (4, None));
+    repeat(&app.window, Key::Return);
+    assert_eq!((app.menu_rows(), app.launched()), (4, None));
+    app.key(Key::Escape);
+    assert_eq!(app.menu_rows(), 0);
+
+    // Anything else during the hold cancels it.
+    let arrows = [
+        Key::LeftArrow,
+        Key::RightArrow,
+        Key::UpArrow,
+        Key::DownArrow,
+    ];
+    let others = [Key::Home, Key::Menu, Key::Escape];
+    for k in arrows.into_iter().chain(others) {
+        app.key(Key::Home);
+        press(&app.window, Key::Return);
+        advance(200);
+        press(&app.window, k);
+        release(&app.window, k);
+        advance(hold);
+        release(&app.window, Key::Return);
+        assert_eq!((app.menu_rows(), app.launched()), (0, None), "{k:?}");
+        if ui.get_side_menu_open() {
+            app.key(Key::Menu);
+        }
+    }
+    // The Slint key handler itself cancels on an arrow (no Rust move here).
+    app.key(Key::Home);
+    let canceled = Rc::new(Cell::new(0));
+    let seen = canceled.clone();
+    ui.on_ok_canceled(move || seen.set(seen.get() + 1));
+    ui.on_move_focus(|_| {});
+    for (n, k) in arrows.into_iter().enumerate() {
+        press(&app.window, Key::Return);
+        press(&app.window, k);
+        release(&app.window, k);
+        release(&app.window, Key::Return);
+        assert_eq!(canceled.get(), n + 1, "{k:?}");
+        assert_eq!(app.launched(), None);
+    }
+}
+
+#[test]
+fn snapshot_and_menu_button_click_cancel_a_hold() {
+    let app = start(1920, 1080, 6);
+    press(&app.window, Key::Return);
+    advance(200);
+    app.snapshot(6);
+    advance(controller::HOLD_MS);
+    release(&app.window, Key::Return);
+    assert_eq!((app.menu_rows(), app.launched()), (0, None));
+
+    press(&app.window, Key::Return);
+    advance(200);
+    click(&app.window, 92.0, 72.0);
+    assert!(app.ui.get_side_menu_open());
+    advance(controller::HOLD_MS);
+    release(&app.window, Key::Return);
+    assert_eq!((app.menu_rows(), app.launched()), (0, None));
+}
+
+#[test]
+fn context_menu_actions_and_bounds() {
+    let app = start(1280, 720, 20);
+    let ui = &app.ui;
+    let open = |k: usize| {
+        press(&app.window, Key::Return);
+        advance(controller::HOLD_MS + 1);
+        release(&app.window, Key::Return);
+        assert_eq!(app.menu_rows(), 4);
+        for _ in 0..k {
+            app.key(Key::DownArrow);
+        }
+        app.key(Key::Return);
+        assert_eq!(app.menu_rows(), 0);
+    };
+    for (row, op) in [
+        (0, Operation::Launch),
+        (1, Operation::Activate),
+        (2, Operation::Stop),
+    ] {
+        open(row);
+        assert_eq!(app.commands.try_recv().unwrap().op, op);
+        ui.set_mode(0);
+    }
+    open(3);
+    assert_eq!(app.toast(), "App A: Running");
+    app.key(Key::RightArrow);
+    open(3);
+    assert_eq!(app.toast(), "App B: Stopped");
+    for close in [Key::Escape, Key::Menu] {
+        ui.invoke_tile_context_menu(1);
+        assert_eq!(app.menu_rows(), 4);
+        app.key(close);
+        assert_eq!(app.menu_rows(), 0);
+        if ui.get_side_menu_open() {
+            app.key(Key::Menu);
+        }
+    }
+
+    // The menu stays inside the canvas for Quick access and every visible row.
+    app.open_grid_by_keys();
+    settle();
+    let u = ui.get_u();
+    for step in 0..4 {
+        press(&app.window, Key::Return);
+        advance(controller::HOLD_MS + 1);
+        release(&app.window, Key::Return);
+        let with = app.render();
+        app.key(Key::Escape);
+        let without = app.render();
+        let changed: Vec<(usize, usize)> = (0..with.width * with.height)
+            .filter(|&i| {
+                let (a, b) = (with.pixels[i], without.pixels[i]);
+                a.red.abs_diff(b.red) > 40
+            })
+            .map(|i| (i % with.width, i / with.width))
+            .collect();
+        let top = changed.iter().map(|p| p.1).min().unwrap() as f32;
+        let bottom = changed.iter().map(|p| p.1).max().unwrap() as f32;
+        assert!(
+            top >= 0.0 && bottom < 1080.0 * u,
+            "step {step}: {top}..{bottom}"
+        );
+        assert!(bottom - top >= 200.0 * u, "step {step}: menu cut");
+        app.key(Key::DownArrow);
+    }
+}
+
+#[test]
+fn grid_key_graph_scroll_and_section_memory() {
+    let app = start(1920, 1080, 17);
+    let ui = &app.ui;
+    let at = || (ui.get_quick_focused(), ui.get_focused_index());
+    app.open_grid_by_keys();
+    settle();
+    assert_eq!(at(), (true, 0));
+    app.key(Key::LeftArrow);
+    assert_eq!(at(), (true, 0));
+    for _ in 0..7 {
+        app.key(Key::RightArrow);
+    }
+    assert_eq!(at(), (true, 5));
+    app.key(Key::DownArrow);
+    assert_eq!(at(), (false, 5));
+    app.key(Key::RightArrow);
+    assert_eq!(at(), (false, 6));
+    app.key(Key::LeftArrow);
+    app.key(Key::LeftArrow);
+    assert_eq!(at(), (false, 4));
+    // Down into a shorter last row goes to its last app, and scrolls nothing
+    // with three rows.
+    app.key(Key::DownArrow);
+    app.key(Key::DownArrow);
+    assert_eq!((at(), ui.get_grid_scroll_row()), ((false, 16), 0));
+    app.key(Key::RightArrow);
+    assert_eq!(at(), (false, 0));
+    app.key(Key::LeftArrow);
+    assert_eq!(at(), (false, 16));
+
+    // Four rows: the scroll follows focus and returns to 0.
+    app.snapshot(20);
+    for _ in 0..3 {
+        app.key(Key::DownArrow);
+    }
+    assert_eq!((at(), ui.get_grid_scroll_row()), ((false, 19), 1));
+    for _ in 0..3 {
+        app.key(Key::UpArrow);
+    }
+    assert_eq!(ui.get_grid_scroll_row(), 0);
+    assert_eq!(at(), (false, 1));
+    app.key(Key::UpArrow);
+    assert_eq!(at(), (true, 1));
+    app.key(Key::UpArrow);
+    assert_eq!(ui.get_focus_zone(), 0);
+    app.key(Key::DownArrow);
+    assert_eq!((ui.get_focus_zone(), at()), (4, (true, 1)));
+    app.key(Key::UpArrow);
+    app.key(Key::Escape);
+    assert_eq!(ui.get_focus_zone(), 4);
+
+    // Home leaves the grid; each section remembers its own focus.
+    app.key(Key::DownArrow);
+    app.key(Key::DownArrow);
+    assert_eq!(at(), (false, 7));
+    app.key(Key::Escape);
+    assert_eq!((ui.get_focus_zone(), ui.get_focused_index()), (3, 0));
+    app.key(Key::RightArrow);
+    app.open_grid_by_keys();
+    settle();
+    assert_eq!(at(), (false, 7));
+
+    // A snapshot keeps the same app focused.
+    let mut tiles = sample_catalog(20);
+    let mut extra = tiles[0].clone();
+    extra.id = "com.albox.app.0".into();
+    tiles.insert(0, extra);
+    app.handles.apply(
+        ui,
+        Update::Snapshot {
+            tiles,
+            running: HashSet::new(),
+        },
+    );
+    assert_eq!(at(), (false, 8));
+    app.key(Key::Home);
+    assert_eq!((ui.get_grid_view(), ui.get_focused_index()), (false, 0));
+
+    // A shrinking catalogue clamps the scroll row.
+    app.open_grid_by_keys();
+    for _ in 0..4 {
+        app.key(Key::DownArrow);
+    }
+    assert!(ui.get_grid_scroll_row() > 0);
+    app.snapshot(7);
+    assert_eq!(ui.get_grid_scroll_row(), 0);
+    assert!(ui.get_focused_index() < 7);
+
+    // The wheel moves focus only while the drawer is closed.
+    let u = ui.get_u();
+    let (x, y) = (
+        ui.invoke_tile_x(1) + 100.0 * u,
+        ui.invoke_tile_y(1) + 60.0 * u,
+    );
+    hover(&app.window, x, y);
+    assert_eq!(at(), (false, 1));
+    // The pointer stays on tile 1, so its hover may take focus back: read the log.
+    app.log.borrow_mut().clear();
+    wheel(&app.window, x, y, -60.0);
+    assert!(
+        app.logged("section=grid index=6 "),
+        "{:?}",
+        app.log.borrow()
+    );
+    app.key(Key::Menu);
+    let kept = at();
+    app.log.borrow_mut().clear();
+    wheel(&app.window, x + 500.0 * u, y, -60.0);
+    assert_eq!(at(), kept);
+    assert!(!app.logged("LAUNCHER_FOCUS"));
+}
+
+#[test]
+fn empty_catalogue_still_navigates() {
+    let app = start(1920, 1080, 0);
+    let ui = &app.ui;
+    app.key(Key::UpArrow);
+    assert_eq!(ui.get_focus_zone(), 1);
+    app.key(Key::UpArrow);
+    assert_eq!(ui.get_focus_zone(), 0);
+    app.key(Key::Return);
+    assert!(ui.get_side_menu_open());
+    app.key(Key::Menu);
+    app.key(Key::DownArrow);
+    assert_eq!(ui.get_focus_zone(), 1);
+    app.key(Key::DownArrow);
+    assert_eq!(ui.get_focus_zone(), 1);
+    app.open_grid_by_keys();
+    settle();
+    assert!(ui.get_grid_view());
+    app.key(Key::UpArrow);
+    assert_eq!(ui.get_focus_zone(), 0);
+    app.key(Key::Home);
+    assert!(!ui.get_grid_view());
+    assert_eq!(ui.get_focus_zone(), 1);
+}
+
+#[test]
+fn level_two_and_quick_edge_cases() {
+    let app = start(1920, 1080, 20);
+    let ui = &app.ui;
+    app.key(Key::UpArrow);
+    app.key(Key::Return);
+    app.key(Key::RightArrow);
+    app.key(Key::Menu);
+    assert_eq!(ui.get_widget_control(), 2);
+    app.key(Key::Menu);
+    assert_eq!((ui.get_focus_zone(), ui.get_widget_control()), (2, 2));
+
+    // OK on the menu button never reaches the widget.
+    let oks = Rc::new(Cell::new(0));
+    let seen = oks.clone();
+    ui.on_widget_ok(move || seen.set(seen.get() + 1));
+    ui.set_hamburger_focused(true);
+    tap(&app.window, Key::Return);
+    assert!(ui.get_side_menu_open());
+    assert_eq!(oks.get(), 0);
+    tap(&app.window, Key::Menu);
+    ui.set_hamburger_focused(false);
+    settle();
+
+    // A pointer on a home tile leaves level 2 and is the only highlight.
+    hover(
+        &app.window,
+        ui.get_row_x() + 304.0 + 100.0,
+        ui.get_row_y() + 60.0,
+    );
+    app.assert_single_focus();
+    assert_eq!(
+        (
+            ui.get_focus_zone(),
+            ui.get_widget_control(),
+            ui.get_focused_index()
+        ),
+        (3, -1, 1)
+    );
+
+    app.open_grid_by_keys();
+    settle();
+    assert!(ui.get_quick_focused());
+    app.snapshot(0);
+    assert_eq!(ui.get_focus_zone(), 0);
+}
+
+#[test]
+fn debug_lines_cost_nothing_when_off_and_go_idle_once() {
+    let app = start(1920, 1080, 6);
+    app.log.borrow_mut().clear();
+    app.logging.set(false);
+    // A fresh controller, so no idle timer exists from the start.
+    let (tx, _commands) = std::sync::mpsc::sync_channel::<Command>(4);
+    let handles = controller::wire_window(&app.ui, tx);
+    handles.apply(
+        &app.ui,
+        Update::Snapshot {
+            tiles: sample_catalog(6),
+            running: HashSet::new(),
+        },
+    );
+    tap(&app.window, Key::RightArrow);
+    tap(&app.window, Key::LeftArrow);
+    assert!(app.log.borrow().is_empty());
+    assert!(!handles.debug.idle_timer_created());
+
+    app.logging.set(true);
+    tap(&app.window, Key::RightArrow);
+    tap(&app.window, Key::Return);
+    assert!(app.logged("LAUNCHER_FOCUS section=apps index=1 id=com.albox.app.b"));
+    assert!(app.logged("LAUNCHER_ACTION op=launch id=com.albox.app.b"));
+    advance(debug::IDLE_MS + 10);
+    advance(debug::IDLE_MS + 10);
+    let idle = app
+        .log
+        .borrow()
+        .iter()
+        .filter(|l| l.starts_with("LAUNCHER_IDLE"))
+        .count();
+    assert_eq!(idle, 1);
 }

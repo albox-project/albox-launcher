@@ -86,7 +86,8 @@ fn drawer_animation_leaves_the_still_background_clean() {
     ui.set_side_menu_open(true);
     // The drawer's pointer shield appears in this frame and counts as dirty.
     draw(&window);
-    let limit = ui.get_canvas_x() + 480.0 * ui.get_u() + 1.0;
+    // The 66u edge shadow is part of the drawer.
+    let limit = ui.get_canvas_x() + (480.0 + 66.0) * ui.get_u() + 1.0;
     let mut frames = 0;
     for elapsed in (40..=360).step_by(40) {
         advance(40);

@@ -1,4 +1,4 @@
-import { Theme } from "../theme.slint";
+import { Theme, Elevation } from "../theme.slint";
 
 /// Circular top-left navigation button that opens the side menu drawer.
 /// Rest: 56×56u smoked slate; focused: 68×68u solid Amber Signal with dark icon.
@@ -13,6 +13,19 @@ export component MenuButton inherits Rectangle {
     property <length> base-w: 56 * root.u;
     property <length> focus-w: 68 * root.u;
     property <length> visual-size: root.base-w + (root.focus-w - root.base-w) * root.scale-t;
+
+    // Extra shadow and amber halo over the rest shadow of the cached backdrop.
+    property <float> s: root.visual-size / (68 * root.u);
+    Image {
+        visible: root.scale-t > 0 && Elevation.live;
+        opacity: root.scale-t;
+        x: root.width / 2 - 68 * root.u * root.s;
+        y: root.height / 2 - 60 * root.u * root.s;
+        width: 136 * root.u * root.s;
+        height: 136 * root.u * root.s;
+        source: @image-url("../../assets/shadows/menu-focus-extra.png");
+        image-fit: fill;
+    }
 
     Rectangle {
         x: (parent.width - root.visual-size) / 2;

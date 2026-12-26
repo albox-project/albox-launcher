@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8" ?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="96" height="96" viewBox="0 0 96 96"><defs><clipPath id="clip0" clipPathUnits="userSpaceOnUse">
-	<rect transform="translate(-2784 -492)" x="2784" y="492" width="96" height="96"/>
-</clipPath></defs><g clip-path="url(#clip0)">
-	<path fill="none" stroke="#F4F6FA" stroke-width="8" stroke-linecap="round" stroke-miterlimit="4" transform="translate(-2784 -492)" d="M2797.75 528L2811.75 528L2829.75 512L2829.75 568L2811.75 552L2797.75 552L2797.75 528Z"/>
-	<path fill="none" stroke="#F4F6FA" stroke-width="8" stroke-linecap="round" stroke-miterlimit="4" transform="translate(-2784 -492)" d="M2843.75 526C2851.75 534 2851.75 546 2843.75 554"/>
-	<path fill="none" stroke="#F4F6FA" stroke-width="8" stroke-linecap="round" stroke-miterlimit="4" transform="translate(-2784 -492)" d="M2855.75 514C2869.75 528 2869.75 552 2855.75 566"/>
-</g></svg>

@@ -1,5 +1,6 @@
-import { Theme } from "theme.slint";
-import { TileView, Tile } from "components/tile.slint";
+import { Theme, Elevation } from "theme.slint";
+import { ShadowRing, StatusShadow } from "components/shadow.slint";
+import { TileView, AppTile } from "components/tile.slint";
 import { MenuButton } from "components/menu_button.slint";
 import { StatusBar } from "components/status_bar.slint";
 import { MediaWidget, EmptyWidgetSlot } from "components/widget_card.slint";
@@ -9,10 +10,11 @@ import { ContextMenu } from "components/context_menu.slint";
 export { TileView }
 
 export component MainWindow inherits Window {
+    default-font-family: "Plus Jakarta Sans";
     in property <[TileView]> tiles;
     in-out property <int> focused-index: 0;
     in property <string> clock-text: "9:41";
-    in property <string> date-text: "Sat, Dec 26";
+    in property <string> date-text: "Sat 26 Dec";
     in property <string> toast: "";
     in-out property <[string]> menu-items: [];
     in-out property <int> menu-selected: 0;
@@ -22,7 +24,19 @@ export component MainWindow inherits Window {
     in-out property <bool> hamburger-focused: false;
     in-out property <bool> grid-view: false;
     in-out property <bool> widgets-focused: false;
-    in-out property <int> widget-focused-index: 0;
+    // Media widget level 2: -1 is the card, 0..2 previous, pause, next.
+    in-out property <int> widget-control: -1;
+    // Grid only: the focused app is a Quick access slot, not an All apps tile.
+    in-out property <bool> quick-focused: false;
+    // 0 menu button, 1 widget, 2 widget controls, 3 home apps, 4 Quick access, 5 All apps.
+    out property <int> focus-zone: root.hamburger-focused ? 0
+        : root.grid-view ? (root.quick-focused ? 4 : 5)
+        : root.widgets-focused ? (root.widget-control >= 0 ? 2 : 1)
+        : 3;
+    // Status placeholders; no backend sets them yet.
+    in property <bool> status-bluetooth: true;
+    in property <bool> status-wifi: true;
+    in property <bool> status-ethernet: false;
     // Apps-row focus, remembered while the grid is open.
     in property <int> home-anchor: 0;
     property <int> home-index: root.grid-view ? root.home-anchor : root.focused-index;
@@ -45,8 +59,9 @@ export component MainWindow inherits Window {
     out property <length> tile-pitch: 304 * root.u;
     out property <length> row-x: root.canvas-x + 64 * root.u;
     out property <length> row-y: root.canvas-y + 868 * root.u;
-    out property <length> grid-row1-y: root.canvas-y + 192 * root.u;
-    out property <length> grid-row-pitch: 202 * root.u;
+    out property <length> grid-quick-y: root.canvas-y + 182 * root.u;
+    out property <length> grid-row1-y: root.canvas-y + 438 * root.u;
+    out property <length> grid-row-pitch: 190 * root.u;
     out property <length> row-width: 5 * root.tile-pitch + root.tile-width;
     out property <length> row-height: 154 * root.u;
     // Focused tile expands ~1.18× from its center point (320×182u).
@@ -64,10 +79,21 @@ export component MainWindow inherits Window {
     out property <length> hamburger-width: 56 * root.u;
     out property <length> hamburger-height: 56 * root.u;
 
-    out property <length> status-x: root.canvas-x + 1536 * root.u;
+    out property <int> status-icon-count: (root.status-bluetooth ? 1 : 0) + (root.status-wifi ? 1 : 0) + (root.status-ethernet ? 1 : 0);
+    property <length> status-formula-width: root.status-icon-count == 0 ? 214 * root.u : (236 + 42 * root.status-icon-count) * root.u;
+    out property <length> status-right-padding: (root.status-icon-count == 0 ? 24 : 25) * root.u;
+    property <length> status-gap: 12 * root.u;
+    out property <length> status-divider-x: (42 * root.status-icon-count + 26) * root.u;
+    out property <length> status-date-x: root.status-icon-count == 0 ? 24 * root.u : root.status-divider-x + 19 * root.u;
+    out property <length> status-date-width: status-bar.date-width;
+    out property <length> status-time-x: status-bar.time-x;
+    out property <length> status-time-width: status-bar.time-width;
+    out property <length> status-time-slot: status-bar.time-slot;
+    out property <length> status-need-width: status-bar.need-width;
+    out property <length> status-width: max(root.status-formula-width, status-bar.need-width);
+    out property <length> status-x: root.canvas-x + 1856 * root.u - root.status-width;
     out property <length> status-y: root.canvas-y + 44 * root.u;
-    out property <length> status-width: 320 * root.u;
-    out property <length> status-height: 58 * root.u;
+    out property <length> status-height: 56 * root.u;
 
     out property <length> menu-x: root.canvas-x;
     out property <length> menu-y: root.canvas-y;
@@ -77,12 +103,14 @@ export component MainWindow inherits Window {
     // Motion state: unit-less floats only so resizing never starts an animation.
     out property <float> grid-t: root.grid-view ? 1 : 0;
     animate grid-t { duration: 380ms; easing: ease-in-out; }
+    // The home/grid push: home leaves upwards, the grid enters from below.
+    out property <length> home-shift: -1080 * root.u * root.grid-t;
+    property <length> grid-shift: 1080 * root.u * (1 - root.grid-t);
     out property <float> drawer-t: root.side-menu-open ? 1 : 0;
     animate drawer-t { duration: 340ms; easing: ease-out; }
     property <float> drawer-from: -1;
     out property <length> drawer-x: root.menu-x + root.drawer-from * (1 - root.drawer-t) * root.menu-width;
 
-    property <bool> has-focused-tile: !root.hamburger-focused && !(root.widgets-focused && !root.grid-view) && root.tiles.length > 0 && root.focused-index >= 0 && root.focused-index < root.tiles.length;
     property <bool> has-more-below: root.grid-view && (root.grid-scroll-row + root.grid-visible-rows) * 6 < root.tiles.length;
 
     // From the first frame until one second later, the moving copy of the still home is
@@ -100,17 +128,12 @@ export component MainWindow inherits Window {
     pure public function tile-in-grid(i: int) -> bool {
         floor(i / 6) >= root.grid-scroll-row && floor(i / 6) < root.grid-scroll-row + root.grid-visible-rows
     }
+    // Current top-left of All apps tile i, the push included.
     pure public function tile-x(i: int) -> length {
-        (root.tile-in-home(i) && root.tile-in-grid(i))
-            ? (root.row-x + (i - root.page-start) * root.tile-pitch) + ((root.row-x + mod(i, 6) * root.tile-pitch) - (root.row-x + (i - root.page-start) * root.tile-pitch)) * root.grid-t
-            : root.tile-in-home(i) ? (root.row-x + (i - root.page-start) * root.tile-pitch)
-            : (root.row-x + mod(i, 6) * root.tile-pitch)
+        root.row-x + mod(i, 6) * root.tile-pitch
     }
     pure public function tile-y(i: int) -> length {
-        (root.tile-in-home(i) && root.tile-in-grid(i))
-            ? root.row-y + ((root.grid-row1-y + (floor(i / 6) - root.grid-scroll-row) * root.grid-row-pitch) - root.row-y) * root.grid-t
-            : root.tile-in-home(i) ? root.row-y
-            : (root.grid-row1-y + (floor(i / 6) - root.grid-scroll-row) * root.grid-row-pitch)
+        root.grid-row1-y + (floor(i / 6) - root.grid-scroll-row) * root.grid-row-pitch + root.grid-shift
     }
 
     callback move-focus(int); callback activate(); callback go-back(); callback go-home();
@@ -118,6 +141,9 @@ export component MainWindow inherits Window {
     callback tile-context-menu(int); callback ok-pressed(); callback ok-released(); callback ok-canceled();
     callback menu-clicked(int); callback menu-hovered(int);
     callback side-menu-clicked(int);
+    callback widget-ok();
+    callback quick-hovered(int);
+    callback quick-context-menu(int);
     callback key-debug(string);
 
     function toggle-side-menu() {
@@ -217,6 +243,10 @@ export component MainWindow inherits Window {
                     return accept;
                 }
                 if !root.grid-view && root.widgets-focused {
+                    if !event.repeat && !self.return-owned-by-menu && !self.return-owned-by-tile {
+                        self.return-owned-by-menu = true;
+                        root.widget-ok();
+                    }
                     return accept;
                 }
                 if !event.repeat && !self.return-owned-by-menu && !self.return-owned-by-tile {
@@ -228,7 +258,8 @@ export component MainWindow inherits Window {
             }
             if event.text == Key.Escape || event.text == Key.Backspace {
                 if root.hamburger-focused {
-                    root.hamburger-focused = false;
+                    // Back leaves the menu button the same way Down does.
+                    root.move-focus(3);
                     return accept;
                 }
                 root.go-back();
@@ -249,7 +280,8 @@ export component MainWindow inherits Window {
         }
     }
 
-    // Dual-layer cached static home backdrop (wallpaper + empty widget slots + "Apps" heading).
+    // Dual-layer cached static home backdrop (wallpaper, rest shadows, empty
+    // widget slots, "Apps" heading). The moving copy follows the push.
     for moving in [true, false]: Rectangle {
         x: 0px; y: 0px; width: 0px; height: 0px;
         visible: moving ? root.grid-t > 0 || root.warming : root.grid-t == 0;
@@ -271,21 +303,50 @@ export component MainWindow inherits Window {
                     source: @image-url("../assets/home-wallpaper.jpg");
                     image-fit: cover;
                 }
+                Image {
+                    visible: Elevation.still;
+                    x: root.hamburger-x - 22 * root.u;
+                    y: root.hamburger-y - 18 * root.u;
+                    width: 100 * root.u;
+                    height: 102 * root.u;
+                    source: @image-url("../assets/shadows/menu-rest.png");
+                    image-fit: fill;
+                }
+                StatusShadow {
+                    visible: Elevation.still;
+                    u: root.u;
+                    pill-x: root.status-x;
+                    pill-y: root.status-y;
+                    pill-width: root.status-width;
+                }
+            }
+            ShadowRing {
+                visible: moving ? Elevation.live && root.grid-t < 1 : Elevation.still;
+                source: @image-url("../assets/shadows/widget-rest.png");
+                mask-width: 328;
+                mask-height: 328;
+                body-x: 20;
+                body-y: 15;
+                body-width: 288;
+                body-height: 288;
+                inset: 9;
+                target-x: root.card-x - 40 * root.u;
+                target-y: root.card-y - 30 * root.u + (moving ? root.home-shift : 0px);
+                target-width: 656 * root.u;
+                target-height: 656 * root.u;
             }
             for k in 2: EmptyWidgetSlot {
                 visible: !moving || root.grid-t < 1;
-                opacity: !moving ? 1 : root.grid-t > 0 ? 1 - root.grid-t : 0.5;
                 x: root.card-x + (k + 1) * root.card-pitch;
-                y: root.card-y;
+                y: root.card-y + (moving ? root.home-shift : 0px);
                 width: root.card-width;
                 height: root.card-height;
                 u: root.u;
             }
             Text {
                 visible: !moving || root.grid-t < 1;
-                opacity: !moving ? 1 : root.grid-t > 0 ? 1 - root.grid-t : 0.5;
                 x: root.canvas-x + 64 * root.u;
-                y: root.canvas-y + 812 * root.u;
+                y: root.canvas-y + 812 * root.u + (moving ? root.home-shift : 0px);
                 text: "Apps";
                 color: Theme.text;
                 font-size: 22 * root.u;
@@ -297,24 +358,13 @@ export component MainWindow inherits Window {
     // Populated MediaWidget (Slot 1 on Home; only widget slot that accepts focus).
     MediaWidget {
         visible: root.grid-t < 1;
-        opacity: 1 - root.grid-t;
         x: root.card-x;
-        y: root.card-y;
+        y: root.card-y + root.home-shift;
         width: root.card-width;
         height: root.card-height;
         u: root.u;
-        focused: root.widgets-focused && !root.grid-view && root.widget-focused-index == 0;
-    }
-
-    // "All apps" heading on Grid view.
-    if root.grid-t > 0: Text {
-        opacity: root.grid-t;
-        x: root.canvas-x + 64 * root.u;
-        y: root.canvas-y + 134 * root.u;
-        text: "All apps";
-        color: Theme.text;
-        font-size: 22 * root.u;
-        font-weight: 600;
+        focused: root.focus-zone == 1 || root.focus-zone == 2;
+        control: root.widget-control;
     }
 
     MenuButton {
@@ -323,11 +373,11 @@ export component MainWindow inherits Window {
         width: root.hamburger-width;
         height: root.hamburger-height;
         u: root.u;
-        focused: root.hamburger-focused;
+        focused: root.focus-zone == 0;
         clicked => { root.toggle-side-menu(); }
     }
 
-    StatusBar {
+    status-bar := StatusBar {
         x: root.status-x;
         y: root.status-y;
         width: root.status-width;
@@ -335,69 +385,117 @@ export component MainWindow inherits Window {
         u: root.u;
         clock-text: root.clock-text;
         date-text: root.date-text;
+        show-bluetooth: root.status-bluetooth;
+        show-wifi: root.status-wifi;
+        show-ethernet: root.status-ethernet;
+        date-x: root.status-date-x;
+        divider-x: root.status-divider-x;
+        gap: root.status-gap;
+        right-padding: root.status-right-padding;
+    }
+
+    // One instance per position; the focused tile has the highest z, inside
+    // this layer only.
+    tiles-layer := Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+
+        // Home row
+        for k in min(6, root.tiles.length - root.page-start): AppTile {
+            property <int> app: root.page-start + k;
+            visible: root.grid-t < 1;
+            z: self.focus-t;
+            x: root.row-x + k * root.tile-pitch;
+            y: root.row-y + root.home-shift;
+            data: root.tiles[self.app];
+            u: root.u;
+            focused: root.focus-zone == 3 && root.focused-index == self.app;
+            hovered => { root.tile-hovered(self.app); }
+            clicked => { root.tile-clicked(self.app); }
+            scrolled(delta) => { root.tile-scrolled(delta); }
+            context-menu => { root.tile-context-menu(self.app); }
+        }
+
+        // Quick access: the first six apps
+        for k in min(6, root.tiles.length): AppTile {
+            visible: root.grid-t > 0;
+            z: self.focus-t;
+            x: root.row-x + k * root.tile-pitch;
+            y: root.grid-quick-y + root.grid-shift;
+            data: root.tiles[k];
+            u: root.u;
+            grid-shadow: true;
+            focused: root.focus-zone == 4 && root.focused-index == k;
+            hovered => { root.quick-hovered(k); }
+            clicked => {
+                root.quick-focused = true;
+                root.tile-clicked(k);
+            }
+            scrolled(delta) => { root.tile-scrolled(delta); }
+            context-menu => { root.quick-context-menu(k); }
+        }
+
+        // All apps
+        for tile[i] in root.tiles: AppTile {
+            visible: root.tile-in-grid(i) && root.grid-t > 0;
+            z: self.focus-t;
+            x: root.tile-x(i);
+            y: root.tile-y(i);
+            data: tile;
+            u: root.u;
+            grid-shadow: true;
+            focused: root.focus-zone == 5 && root.focused-index == i;
+            hovered => { root.tile-hovered(i); }
+            clicked => {
+                root.quick-focused = false;
+                root.tile-clicked(i);
+            }
+            scrolled(delta) => { root.tile-scrolled(delta); }
+            context-menu => { root.tile-context-menu(i); }
+        }
+    }
+
+    // Grid headings, above the tiles so that a focus shadow never darkens them.
+    if root.grid-t > 0: Text {
+        x: root.canvas-x + 64 * root.u;
+        y: root.canvas-y + 132 * root.u + root.grid-shift;
+        text: "Quick access";
+        color: Theme.text;
+        font-size: 22 * root.u;
+        font-weight: 600;
+    }
+    if root.grid-t > 0: Text {
+        x: root.canvas-x + 64 * root.u;
+        y: root.canvas-y + 388 * root.u + root.grid-shift;
+        text: "All apps";
+        color: Theme.text;
+        font-size: 22 * root.u;
+        font-weight: 600;
     }
 
     if root.tiles.length == 0: Text {
         x: root.row-x;
-        y: root.grid-view ? root.grid-row1-y : root.row-y;
+        y: root.grid-view ? root.grid-quick-y + root.grid-shift : root.row-y;
         width: root.row-width;
         text: "No apps available";
         color: Theme.text-dim;
         font-size: 24 * root.u;
     }
 
-    // Unfocused tiles drawn first so the focused center-scaled tile overlaps cleanly on top.
-    for tile[i] in root.tiles: Rectangle {
-        visible: (root.tile-in-home(i) && root.grid-t < 1) || (root.tile-in-grid(i) && root.grid-t > 0);
-        x: root.tile-x(i);
-        y: root.tile-y(i);
-        width: root.tile-width;
-        height: root.row-height;
-        Tile {
-            x: 0px;
-            y: 0px;
-            width: parent.width;
-            height: parent.height;
-            opacity: (root.tile-in-home(i) && root.tile-in-grid(i)) ? 1 : root.tile-in-home(i) ? 1 - root.grid-t : root.grid-t;
-            data: tile;
-            u: root.u;
-            focused: false;
-            pressed: root.pressed;
-            hovered => { root.tile-hovered(i); }
-            clicked => { root.tile-clicked(i); }
-            scrolled(delta) => { root.tile-scrolled(delta); }
-            context-menu => { root.tile-context-menu(i); }
-        }
-    }
-
-    // Focused tile drawn on top at ~1.18× center-scale (no focus ring).
-    for tile[i] in root.tiles: Rectangle {
-        property <bool> is-active: root.has-focused-tile && i == root.focused-index;
-        visible: self.is-active && ((root.tile-in-home(i) && root.grid-t < 1) || (root.tile-in-grid(i) && root.grid-t > 0));
-        x: root.tile-x(i) - (root.focused-tile-width - root.tile-width) / 2;
-        y: root.tile-y(i) - (root.focused-tile-height - root.row-height) / 2;
-        width: root.focused-tile-width;
-        height: root.focused-tile-height;
-        Tile {
-            x: 0px;
-            y: 0px;
-            width: parent.width;
-            height: parent.height;
-            data: tile;
-            u: root.u;
-            focused: true;
-            pressed: root.pressed;
-            hovered => { root.tile-hovered(i); }
-            clicked => { root.tile-clicked(i); }
-            scrolled(delta) => { root.tile-scrolled(delta); }
-            context-menu => { root.tile-context-menu(i); }
-        }
-    }
-
     // Scroll-down affordance pill when more grid rows lie below.
+    if root.has-more-below && Elevation.live: Image {
+        x: root.canvas-x + (936 - 22) * root.u;
+        y: root.canvas-y + (1012 - 18) * root.u + root.grid-shift;
+        width: 92 * root.u;
+        height: 70 * root.u;
+        source: @image-url("../assets/shadows/scroll-pill.png");
+        image-fit: fill;
+    }
     if root.has-more-below: Rectangle {
         x: root.canvas-x + (1920 - 48) / 2 * root.u;
-        y: root.canvas-y + 1012 * root.u;
+        y: root.canvas-y + 1012 * root.u + root.grid-shift;
         width: 48 * root.u;
         height: 24 * root.u;
         border-radius: 12 * root.u;
@@ -405,10 +503,10 @@ export component MainWindow inherits Window {
         border-width: 1 * root.u;
         border-color: Theme.hairline;
         Image {
-            x: (parent.width - 16 * root.u) / 2;
-            y: (parent.height - 16 * root.u) / 2;
-            width: 16 * root.u;
-            height: 16 * root.u;
+            x: (parent.width - 22 * root.u) / 2;
+            y: (parent.height - 22 * root.u) / 2;
+            width: 22 * root.u;
+            height: 22 * root.u;
             source: @image-url("../assets/icons/chevron-down.svg");
             colorize: Theme.text;
         }
@@ -435,11 +533,11 @@ export component MainWindow inherits Window {
 
     if root.menu-items.length > 0 && !root.side-menu-open: ContextMenu {
         x: root.row-x + mod(root.focused-index, 6) * root.tile-pitch;
-        y: root.grid-view
-            ? ((floor(root.focused-index / 6) - root.grid-scroll-row) < 2
-                ? (root.grid-row1-y + (floor(root.focused-index / 6) - root.grid-scroll-row) * root.grid-row-pitch + root.row-height + 20 * root.u)
-                : (root.grid-row1-y + (floor(root.focused-index / 6) - root.grid-scroll-row) * root.grid-row-pitch - 244 * root.u))
-            : (root.row-y - 244 * root.u);
+        y: !root.grid-view ? root.row-y - 244 * root.u
+            : root.quick-focused ? root.grid-quick-y + root.row-height + 20 * root.u
+            : (floor(root.focused-index / 6) - root.grid-scroll-row) < 2
+            ? root.tile-y(root.focused-index) + root.row-height + 20 * root.u
+            : root.tile-y(root.focused-index) - 244 * root.u;
         u: root.u;
         items: root.menu-items;
         selected: root.menu-selected;

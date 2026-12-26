@@ -1,4 +1,5 @@
-import { Theme } from "../theme.slint";
+import { Theme, Elevation } from "../theme.slint";
+import { ShadowRing } from "shadow.slint";
 
 /// Quiet translucent frame for unconfigured widget slots (non-focusable).
 export component EmptyWidgetSlot inherits Rectangle {
@@ -9,154 +10,203 @@ export component EmptyWidgetSlot inherits Rectangle {
     border-color: Theme.hairline-quiet;
 }
 
+/// One round playback button; `active` is the level 2 focus.
+component MediaControl inherits Rectangle {
+    in property <length> u;
+    in property <bool> active: false;
+    in property <image> icon;
+    in property <length> icon-size;
+    in property <color> fill;
+    in property <color> line;
+
+    border-radius: self.width / 2;
+    background: root.active ? Theme.accent : root.fill;
+    border-width: 1 * root.u;
+    border-color: root.active ? Theme.hairline-40 : root.line;
+
+    Image {
+        x: (parent.width - root.icon-size) / 2;
+        y: (parent.height - root.icon-size) / 2;
+        width: root.icon-size;
+        height: root.icon-size;
+        source: root.icon;
+        colorize: root.active ? Theme.on-accent : Theme.text;
+    }
+}
+
 /// Populated background-audio widget (Slot 1 on Home).
-/// Focus Level 1 highlights the card border in Amber Signal; controls remain calm.
+/// Level 1 highlights the card border in Amber Signal; level 2 (`control` 0..2)
+/// highlights one playback button.
 export component MediaWidget inherits Rectangle {
     in property <length> u;
     in property <bool> focused: false;
+    in property <int> control: -1;
     in property <string> source-app: "Spotify";
     in property <string> track-title: "Midnight Horizon";
     in property <string> track-artist: "Klangwerk";
 
-    property <float> scale-t: root.focused ? 1 : 0;
-    animate scale-t { duration: 200ms; easing: ease-out; }
+    out property <float> focus-t: root.focused ? 1 : 0;
+    animate focus-t { duration: 200ms; easing: ease-out; }
 
-    property <length> pad-x: 40 * root.u;
-    property <length> visual-w: root.width * (1 + 0.03 * root.scale-t);
-    property <length> visual-h: root.height * (1 + 0.03 * root.scale-t);
+    // Rest 576u card, focused 592u card about the same centre.
+    pure function mix(rest: float, focused: float) -> length {
+        (rest + (focused - rest) * root.focus-t) * root.u
+    }
+    property <length> side: root.mix(576, 592);
+    property <length> origin: (root.width - root.side) / 2;
+    property <bool> large: root.focus-t >= 0.5;
+    property <bool> level2: root.focused && root.control >= 0;
+    // Focus shadow scale relative to the 592u reference card.
+    property <float> s: root.side / (592 * root.u);
 
-    Rectangle {
-        x: (parent.width - root.visual-w) / 2;
-        y: (parent.height - root.visual-h) / 2;
-        width: root.visual-w;
-        height: root.visual-h;
+    ShadowRing {
+        visible: root.focus-t > 0 && Elevation.live;
+        alpha: root.focus-t;
+        source: @image-url("../../assets/shadows/widget-focus-extra.png");
+        mask-width: 350;
+        mask-height: 350;
+        body-x: 27;
+        body-y: 20;
+        body-width: 296;
+        body-height: 296;
+        inset: 9;
+        target-x: root.width / 2 - 350 * root.u * root.s;
+        target-y: root.height / 2 - 336 * root.u * root.s;
+        target-width: 700 * root.u * root.s;
+        target-height: 700 * root.u * root.s;
+    }
+
+    card := Rectangle {
+        x: root.origin;
+        y: (root.height - root.side) / 2;
+        width: root.side;
+        height: root.side;
         border-radius: 18 * root.u;
         background: root.focused ? #171d28e6 : #141922c2;
-        border-width: root.focused ? 4 * root.u : 1 * root.u;
-        border-color: root.focused ? #f5a524eb : Theme.hairline;
+        border-width: root.level2 ? 2 * root.u : root.focused ? 4 * root.u : 1 * root.u;
+        border-color: root.level2 ? Theme.hairline-focus : root.focused ? #f5a524eb : Theme.hairline;
 
-        // Header row
+        // Equaliser bars
+        for bar[k] in [
+            { x: 40, y: 50, fx: 44, fy: 46, h: 8 },
+            { x: 47, y: 44, fx: 51, fy: 40, h: 14 },
+            { x: 54, y: 48, fx: 58, fy: 44, h: 10 },
+        ]: Rectangle {
+            x: root.mix(bar.x, bar.fx);
+            y: root.mix(bar.y, bar.fy);
+            width: 4 * root.u;
+            height: bar.h * root.u;
+            border-radius: 2 * root.u;
+            background: Theme.accent;
+        }
         Text {
-            x: root.pad-x;
-            y: 34 * root.u;
+            x: root.mix(68, 72);
+            y: root.mix(38, 34);
+            height: 19 * root.u;
             text: "Playing";
             color: Theme.text;
             font-size: 16 * root.u;
             font-weight: 500;
+            vertical-alignment: center;
         }
         Text {
-            x: parent.width - root.pad-x - 160 * root.u;
-            width: 160 * root.u;
-            y: 34 * root.u;
+            x: parent.width - 200 * root.u;
+            width: root.mix(160, 156);
+            y: root.mix(38, 34);
+            height: 19 * root.u;
             text: root.source-app;
             color: Theme.text-dim;
             font-size: 16 * root.u;
             horizontal-alignment: right;
+            vertical-alignment: center;
         }
 
-        // Artwork placeholder (flat gradient-free dark slate surface + vinyl mark)
-        Rectangle {
-            x: root.pad-x;
-            y: 76 * root.u;
-            width: parent.width - 2 * root.pad-x;
-            height: 290 * root.u;
-            border-radius: 12 * root.u;
-            background: #1e2532;
-            border-width: 1 * root.u;
-            border-color: Theme.hairline-quiet;
-
-            Rectangle {
-                x: (parent.width - 132 * root.u) / 2;
-                y: (parent.height - 132 * root.u) / 2;
-                width: 132 * root.u;
-                height: 132 * root.u;
-                border-radius: 66 * root.u;
-                background: #0b0e14;
-                border-width: 2 * root.u;
-                border-color: #f4f6fa1f;
-
-                Rectangle {
-                    x: (parent.width - 36 * root.u) / 2;
-                    y: (parent.height - 36 * root.u) / 2;
-                    width: 36 * root.u;
-                    height: 36 * root.u;
-                    border-radius: 18 * root.u;
-                    background: Theme.accent;
-                }
-            }
+        // Artwork and disc, flattened from the design exports.
+        Image {
+            x: root.mix(40, 44);
+            y: 74 * root.u;
+            width: root.mix(496, 504);
+            height: root.mix(290, 300);
+            source: root.large
+                ? @image-url("../../assets/media/art-focus.png")
+                : @image-url("../../assets/media/art-rest.png");
+            image-fit: fill;
         }
 
-        // Track metadata
         Text {
-            x: root.pad-x;
-            y: 386 * root.u;
-            width: parent.width - 2 * root.pad-x;
+            x: root.mix(40, 44);
+            y: root.mix(386, 398);
+            width: parent.width - 2 * self.x;
+            height: 31 * root.u;
             text: root.track-title;
             color: Theme.text;
             font-size: 26 * root.u;
             font-weight: 600;
             overflow: elide;
+            vertical-alignment: center;
         }
         Text {
-            x: root.pad-x;
-            y: 422 * root.u;
-            width: parent.width - 2 * root.pad-x;
+            x: root.mix(40, 44);
+            y: root.mix(422, 434);
+            width: parent.width - 2 * self.x;
+            height: 20 * root.u;
             text: root.track-artist;
             color: Theme.text-dim;
             font-size: 17 * root.u;
             overflow: elide;
+            vertical-alignment: center;
         }
 
-        // Playback controls row (Previous / Pause / Next)
-        Rectangle {
-            x: (parent.width - 196 * root.u) / 2;
-            y: 478 * root.u;
+        // Level 2 focus shadow, under the buttons.
+        if root.control >= 0 && root.focused: Image {
+            property <length> d: root.control == 1 ? pause.width : previous.width;
+            property <length> cx: root.control == 0 ? previous.x + previous.width / 2
+                : root.control == 1 ? pause.x + pause.width / 2 : next.x + next.width / 2;
+            property <float> k: self.d / (52 * root.u);
+            visible: Elevation.live;
+            x: self.cx - 48 * root.u * self.k;
+            y: pause.y + pause.height / 2 - 44 * root.u * self.k;
+            width: 96 * root.u * self.k;
+            height: 98 * root.u * self.k;
+            source: @image-url("../../assets/shadows/control-focus.png");
+            image-fit: fill;
+        }
+
+        previous := MediaControl {
+            u: root.u;
+            x: root.mix(178, 184);
+            y: root.mix(480, 494);
             width: 44 * root.u;
             height: 44 * root.u;
-            border-radius: 22 * root.u;
-            background: Theme.surface-elevated;
-            Image {
-                x: 11 * root.u;
-                y: 11 * root.u;
-                width: 22 * root.u;
-                height: 22 * root.u;
-                source: @image-url("../../assets/icons/skip-back.svg");
-                colorize: Theme.text;
-            }
+            active: root.level2 && root.control == 0;
+            fill: root.large ? #232b38 : #1e2532e0;
+            line: root.large ? Theme.hairline-22 : Theme.hairline-14;
+            icon: @image-url("../../assets/icons/skip-back.svg");
+            icon-size: 22 * root.u;
         }
-
-        Rectangle {
-            x: (parent.width - 52 * root.u) / 2;
-            y: 474 * root.u;
-            width: 52 * root.u;
-            height: 52 * root.u;
-            border-radius: 26 * root.u;
-            background: #262f3e;
-            Image {
-                x: 13 * root.u;
-                y: 13 * root.u;
-                width: 26 * root.u;
-                height: 26 * root.u;
-                source: @image-url("../../assets/icons/pause.svg");
-                colorize: Theme.text;
-            }
+        pause := MediaControl {
+            u: root.u;
+            x: root.mix(262, 268);
+            y: root.mix(476, 488);
+            width: root.mix(52, 56);
+            height: self.width;
+            active: root.level2 && root.control == 1;
+            fill: root.level2 ? #232b38 : #262f3e;
+            line: root.large ? Theme.hairline-22 : Theme.hairline-18;
+            icon: @image-url("../../assets/icons/pause.svg");
+            icon-size: 26 * root.u;
         }
-
-        Rectangle {
-            x: (parent.width + 108 * root.u) / 2;
-            y: 478 * root.u;
+        next := MediaControl {
+            u: root.u;
+            x: root.mix(354, 364);
+            y: root.mix(480, 494);
             width: 44 * root.u;
             height: 44 * root.u;
-            border-radius: 22 * root.u;
-            background: Theme.surface-elevated;
-            Image {
-                x: 11 * root.u;
-                y: 11 * root.u;
-                width: 22 * root.u;
-                height: 22 * root.u;
-                source: @image-url("../../assets/icons/skip-forward.svg");
-                colorize: Theme.text;
-            }
+            active: root.level2 && root.control == 2;
+            fill: root.large ? #232b38 : #1e2532e0;
+            line: root.large ? Theme.hairline-22 : Theme.hairline-14;
+            icon: @image-url("../../assets/icons/skip-forward.svg");
+            icon-size: 22 * root.u;
         }
     }
 }

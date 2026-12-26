@@ -1,4 +1,5 @@
-import { Theme } from "../theme.slint";
+import { Theme, Elevation } from "../theme.slint";
+import { ShadowRing } from "shadow.slint";
 
 export struct TileView {
     label: string,
@@ -10,13 +11,9 @@ export struct TileView {
 
 export component TileArtwork inherits Rectangle {
     in property <TileView> data;
-    in property <length> u;
-    in property <bool> focused: false;
     background: root.data.color;
-    border-radius: root.focused ? 14 * root.u : 12 * root.u;
-    border-width: root.focused ? 1 * root.u : 0;
-    border-color: Theme.hairline-focus;
-    clip: true;
+    // Only icon tiles (render fixtures) need the per-frame clip layer.
+    clip: root.data.has-icon-image;
     if root.data.has-icon-image: Image {
         width: parent.width;
         height: parent.height;
@@ -25,34 +22,74 @@ export component TileArtwork inherits Rectangle {
     }
 }
 
-export component Tile inherits Rectangle {
+/// One app tile. The root keeps the rest rect (272x154u); the focused body
+/// grows about its centre to 320x182u and draws beyond it.
+export component AppTile inherits Rectangle {
     in property <TileView> data;
     in property <length> u;
-    in property <bool> pressed;
     in property <bool> focused: false;
+    in property <bool> grid-shadow: false;
     callback hovered();
     callback clicked();
     callback scrolled(length);
     callback context-menu();
 
-    TileArtwork {
-        width: parent.width;
-        height: parent.height;
-        data: root.data;
-        u: root.u;
-        focused: root.focused;
+    out property <float> focus-t: root.focused ? 1 : 0;
+    animate focus-t { duration: 200ms; easing: ease-out; }
+
+    property <length> body-w: (272 + 48 * root.focus-t) * root.u;
+    property <length> body-h: (154 + 28 * root.focus-t) * root.u;
+    property <bool> large: root.focus-t >= 0.5;
+    // Shadow scale relative to the 320u reference body.
+    property <float> s: root.body-w / (320 * root.u);
+
+    width: 272 * root.u;
+    height: 154 * root.u;
+
+    ShadowRing {
+        visible: root.focus-t > 0 && Elevation.live;
+        alpha: root.focus-t;
+        source: root.grid-shadow
+            ? @image-url("../../assets/shadows/tile-grid-focus.png")
+            : @image-url("../../assets/shadows/tile-home-focus.png");
+        mask-width: root.grid-shadow ? 194 : 208;
+        mask-height: root.grid-shadow ? 125 : 139;
+        body-x: root.grid-shadow ? 17 : 24;
+        body-y: root.grid-shadow ? 12 : 17;
+        body-width: 160;
+        body-height: 91;
+        inset: 7;
+        target-x: root.width / 2 - (160 * root.u + self.body-x * 2 * root.u) * root.s;
+        target-y: root.height / 2 - (91 * root.u + self.body-y * 2 * root.u) * root.s;
+        target-width: self.mask-width * 2 * root.u * root.s;
+        target-height: self.mask-height * 2 * root.u * root.s;
     }
+
+    TileArtwork {
+        x: (root.width - root.body-w) / 2;
+        y: (root.height - root.body-h) / 2;
+        width: root.body-w;
+        height: root.body-h;
+        data: root.data;
+        border-radius: (12 + 2 * root.focus-t) * root.u;
+        border-width: root.large ? 1 * root.u : 0.75 * root.u;
+        border-color: root.large ? Theme.hairline-focus : Theme.hairline-14;
+    }
+
     Text {
-        width: parent.width;
-        height: parent.height;
+        x: (root.width - root.body-w) / 2;
+        y: (root.height - root.body-h) / 2;
+        width: root.body-w;
+        height: root.body-h;
         text: root.data.label;
         color: Theme.text;
-        font-size: root.focused ? 26 * root.u : 22 * root.u;
-        font-weight: root.focused ? 600 : 500;
+        font-size: root.large ? 26 * root.u : 22 * root.u;
+        font-weight: root.large ? 600 : 500;
         overflow: elide;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
+
     TouchArea {
         pointer-event(event) => {
             if event.kind == PointerEventKind.move { root.hovered(); }

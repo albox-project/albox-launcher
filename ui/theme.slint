@@ -24,4 +24,16 @@ export global Theme {
     out property <color> hairline: #f4f6fa29;
     out property <color> hairline-focus: #f4f6fa4d;
     out property <color> hairline-quiet: #f4f6fa1a;
+    out property <color> hairline-14: #f4f6fa24;
+    out property <color> hairline-18: #f4f6fa2e;
+    out property <color> hairline-22: #f4f6fa38;
+    out property <color> hairline-40: #f4f6fa66;
+}
+
+/// Test-only switches for the shadows; production never changes them.
+export global Elevation {
+    // Shadows drawn every frame.
+    in-out property <bool> live: true;
+    // Rest shadows kept in the cached backdrop.
+    in-out property <bool> still: true;
 }

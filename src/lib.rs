@@ -6,7 +6,6 @@ slint::include_modules!();
 pub mod controller;
 pub mod debug;
 pub mod dispatcher;
-pub mod glow;
 pub mod model;
 pub mod navigation;
 

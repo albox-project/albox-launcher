@@ -73,6 +73,61 @@ pub fn grid_down_target(index: usize, count: usize) -> Option<usize> {
     Some((index + COLUMNS).min(count - 1))
 }
 
+/// A grid focus target: a Quick access slot or an All apps tile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GridSlot {
+    Quick(usize),
+    All(usize),
+}
+
+impl GridSlot {
+    /// Catalogue index of the focused app.
+    #[must_use]
+    pub const fn app(self) -> usize {
+        match self {
+            Self::Quick(i) | Self::All(i) => i,
+        }
+    }
+}
+
+/// Result of one arrow key in the grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GridMove {
+    Slot(GridSlot),
+    MenuButton,
+}
+
+/// Move across Quick access (the first six apps) and All apps.
+#[must_use]
+pub fn grid_slot_focus(slot: GridSlot, count: usize, direction: Direction) -> GridMove {
+    if count == 0 {
+        return match direction {
+            Direction::Up => GridMove::MenuButton,
+            _ => GridMove::Slot(slot),
+        };
+    }
+    let quick = count.min(COLUMNS);
+    match slot {
+        GridSlot::Quick(k) => {
+            let k = k.min(quick - 1);
+            GridMove::Slot(match direction {
+                Direction::Left => GridSlot::Quick(k.saturating_sub(1)),
+                Direction::Right => GridSlot::Quick((k + 1).min(quick - 1)),
+                Direction::Up => return GridMove::MenuButton,
+                Direction::Down => GridSlot::All(k),
+            })
+        }
+        GridSlot::All(i) => {
+            let i = i.min(count - 1);
+            GridMove::Slot(if direction == Direction::Up && i < COLUMNS {
+                GridSlot::Quick(i.min(quick - 1))
+            } else {
+                GridSlot::All(grid_focus(i, count, direction))
+            })
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,5 +165,34 @@ mod tests {
         assert_eq!(grid_focus(7, 8, Direction::Up), 1);
         assert_eq!(grid_focus(3, 8, Direction::Down), 7);
         assert_eq!(grid_focus(7, 8, Direction::Down), 7);
+    }
+
+    #[test]
+    fn quick_access_clamps_and_links_to_all_apps() {
+        use GridMove::{MenuButton, Slot};
+        use GridSlot::{All, Quick};
+        let go = grid_slot_focus;
+        assert_eq!(go(Quick(0), 20, Direction::Left), Slot(Quick(0)));
+        assert_eq!(go(Quick(5), 20, Direction::Right), Slot(Quick(5)));
+        assert_eq!(go(Quick(2), 4, Direction::Right), Slot(Quick(3)));
+        assert_eq!(go(Quick(3), 4, Direction::Right), Slot(Quick(3)));
+        assert_eq!(go(Quick(2), 20, Direction::Down), Slot(All(2)));
+        assert_eq!(go(Quick(2), 20, Direction::Up), MenuButton);
+        assert_eq!(go(All(3), 20, Direction::Up), Slot(Quick(3)));
+        assert_eq!(go(All(9), 20, Direction::Up), Slot(All(3)));
+        assert_eq!(go(All(0), 20, Direction::Left), Slot(All(19)));
+    }
+
+    #[test]
+    fn empty_grid_only_reaches_the_menu_button() {
+        let slot = GridSlot::Quick(0);
+        assert_eq!(
+            grid_slot_focus(slot, 0, Direction::Up),
+            GridMove::MenuButton
+        );
+        assert_eq!(
+            grid_slot_focus(slot, 0, Direction::Down),
+            GridMove::Slot(slot)
+        );
     }
 }

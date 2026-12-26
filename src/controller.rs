@@ -3,7 +3,9 @@
 use crate::debug::DebugLog;
 use crate::dispatcher::{Command, Operation, Update};
 use crate::model::{Direction, Tile};
-use crate::navigation::{grid_focus, page_focus, FocusSection, HomeSection, COLUMNS};
+use crate::navigation::{
+    grid_slot_focus, page_focus, FocusSection, GridMove, GridSlot, HomeSection, COLUMNS,
+};
 use crate::{tile_view, MainWindow, TileView};
 use slint::{ComponentHandle, Model, SharedString};
 use std::cell::{Cell, RefCell};
@@ -20,6 +22,7 @@ const MODE_LAUNCHING: i32 = 1;
 pub const HOLD_MS: u64 = 500;
 /// Duration a toast message stays visible.
 pub const TOAST_MS: u64 = 4000;
+const MEDIA_ACTIONS: [&str; 3] = ["media_previous", "media_pause", "media_next"];
 
 thread_local! {
     static UI_HANDLES: RefCell<Option<Rc<LauncherHandles>>> = const { RefCell::new(None) };
@@ -37,7 +40,16 @@ pub fn view_at(views: &slint::VecModel<TileView>, index: usize) -> Option<TileVi
 
 pub fn show_toast(window: &MainWindow, timer: &Rc<slint::Timer>, message: &str) {
     window.set_toast(message.into());
-    timer.restart();
+    let weak = window.as_weak();
+    timer.start(
+        slint::TimerMode::SingleShot,
+        Duration::from_millis(TOAST_MS),
+        move || {
+            if let Some(w) = weak.upgrade() {
+                w.set_toast("".into());
+            }
+        },
+    );
 }
 
 fn menu_model(items: &[&str]) -> slint::ModelRc<SharedString> {
@@ -60,8 +72,7 @@ pub struct LauncherHandles {
     pub views: Rc<slint::VecModel<TileView>>,
     pub state: Rc<Cell<usize>>,
     pub home_apps_last_focus: Rc<Cell<usize>>,
-    pub widget_last_focus: Rc<Cell<usize>>,
-    pub grid_last_focus: Rc<Cell<usize>>,
+    pub grid_last_focus: Rc<Cell<GridSlot>>,
     pub home_section: Rc<Cell<HomeSection>>,
     pub pre_hamburger: Rc<Cell<FocusSection>>,
     pub hold_timer: Rc<slint::Timer>,
@@ -77,17 +88,20 @@ pub struct LauncherHandles {
 impl LauncherHandles {
     pub fn log_focus(&self, window: &MainWindow) {
         self.debug.log("LAUNCHER_FOCUS", |fields| {
-            let (section, index) = if window.get_hamburger_focused() {
-                ("hamburger", 0)
-            } else if window.get_grid_view() {
-                ("grid", self.state.get())
-            } else if window.get_widgets_focused() {
-                ("widgets", window.get_widget_focused_index().max(0) as usize)
-            } else {
-                ("apps", self.state.get())
+            let state = self.state.get();
+            let (section, index) = match window.get_focus_zone() {
+                0 => ("hamburger", 0),
+                1 => ("widgets", 0),
+                2 => (
+                    "widget_controls",
+                    window.get_widget_control().max(0) as usize,
+                ),
+                4 => ("quick", state),
+                5 => ("grid", state),
+                _ => ("apps", state),
             };
             fields.push_str(&format!(" section={section} index={index}"));
-            if section == "grid" || section == "apps" {
+            if matches!(section, "grid" | "apps" | "quick") {
                 if let Some(tile) = self.tiles.borrow().get(index) {
                     fields.push_str(" id=");
                     fields.push_str(&tile.id);
@@ -123,13 +137,11 @@ impl LauncherHandles {
         });
     }
 
-    fn focus_key(&self, window: &MainWindow) -> (bool, bool, bool, usize, i32) {
+    fn focus_key(&self, window: &MainWindow) -> (i32, usize, i32) {
         (
-            window.get_hamburger_focused(),
-            window.get_grid_view(),
-            window.get_widgets_focused(),
+            window.get_focus_zone(),
             self.state.get(),
-            window.get_widget_focused_index(),
+            window.get_widget_control(),
         )
     }
 
@@ -145,10 +157,55 @@ impl LauncherHandles {
         let home_idx = self.home_apps_last_focus.get().min(max_idx);
         self.state.set(home_idx);
         window.set_focused_index(home_idx as i32);
-        // Only slot 0 (MediaWidget) is populated/focusable; empty slots are skipped.
-        self.widget_last_focus.set(0);
-        window.set_widget_focused_index(0);
+        window.set_widget_control(-1);
         window.set_widgets_focused(self.home_section.get() == HomeSection::Widgets);
+    }
+
+    /// Focus a grid slot: the app index, the section and the scroll position.
+    fn set_grid_slot(&self, window: &MainWindow, slot: GridSlot) {
+        let index = slot.app();
+        self.grid_last_focus.set(slot);
+        self.state.set(index);
+        window.set_quick_focused(matches!(slot, GridSlot::Quick(_)));
+        window.set_focused_index(index as i32);
+        self.sync_grid_scroll(window, index, self.tiles.borrow().len());
+    }
+
+    /// The remembered grid slot, clamped to the current catalogue.
+    fn last_grid_slot(&self) -> GridSlot {
+        let count = self.tiles.borrow().len();
+        match self.grid_last_focus.get() {
+            GridSlot::Quick(k) => GridSlot::Quick(k.min(count.min(COLUMNS).saturating_sub(1))),
+            GridSlot::All(i) => GridSlot::All(i.min(count.saturating_sub(1))),
+        }
+    }
+
+    /// Move focus to the menu button, remembering where it came from.
+    fn focus_menu_button(&self, window: &MainWindow, from: FocusSection) {
+        self.pre_hamburger.set(from);
+        window.set_hamburger_focused(true);
+        window.set_widgets_focused(false);
+        window.set_widget_control(-1);
+    }
+
+    /// A pointer put focus on a tile.
+    fn focus_tile(&self, window: &MainWindow, index: usize, quick: bool) {
+        window.set_hamburger_focused(false);
+        window.set_widgets_focused(false);
+        window.set_widget_control(-1);
+        if window.get_grid_view() {
+            let slot = if quick {
+                GridSlot::Quick(index)
+            } else {
+                GridSlot::All(index)
+            };
+            self.set_grid_slot(window, slot);
+        } else {
+            self.home_section.set(HomeSection::Apps);
+            self.home_apps_last_focus.set(index);
+            self.state.set(index);
+            window.set_focused_index(index as i32);
+        }
     }
 
     pub fn sync_grid_scroll(&self, window: &MainWindow, index: usize, count: usize) {
@@ -173,23 +230,18 @@ impl LauncherHandles {
         let was_grid = window.get_grid_view();
         let count = self.tiles.borrow().len();
         if !was_grid {
-            if window.get_widgets_focused() {
-                self.home_section.set(HomeSection::Widgets);
-            } else {
-                self.home_section.set(HomeSection::Apps);
-                self.home_apps_last_focus.set(self.state.get());
-            }
+            // The home section is kept up to date by every move.
+            self.home_apps_last_focus.set(self.state.get());
             // Before grid_view, so the apps row keeps its page during the transition.
             let anchor = self.home_apps_last_focus.get();
             window.set_home_anchor(anchor.min(count.saturating_sub(1)) as i32);
         }
-        window.set_grid_view(true);
         window.set_hamburger_focused(false);
         window.set_widgets_focused(false);
-        let next = self.grid_last_focus.get().min(count.saturating_sub(1));
-        self.state.set(next);
-        window.set_focused_index(next as i32);
-        self.sync_grid_scroll(window, next, count);
+        window.set_widget_control(-1);
+        // Focus before grid_view, so no other tile starts to grow in between.
+        self.set_grid_slot(window, self.last_grid_slot());
+        window.set_grid_view(true);
         if !was_grid {
             self.debug
                 .log("LAUNCHER_VIEW", |fields| fields.push_str(" view=grid"));
@@ -202,7 +254,6 @@ impl LauncherHandles {
     pub fn exit_grid_to_home(&self, window: &MainWindow) {
         let was_grid = window.get_grid_view();
         if was_grid {
-            self.grid_last_focus.set(self.state.get());
             window.set_grid_view(false);
         }
         self.restore_home_focus(window);
@@ -223,10 +274,11 @@ impl LauncherHandles {
                     .borrow()
                     .get(self.home_apps_last_focus.get())
                     .map(|t| t.id.clone());
+                let grid_slot = self.grid_last_focus.get();
                 let grid_id = self
                     .tiles
                     .borrow()
-                    .get(self.grid_last_focus.get())
+                    .get(grid_slot.app())
                     .map(|t| t.id.clone());
                 *self.tiles.borrow_mut() = tiles;
                 *self.running.borrow_mut() = running;
@@ -242,25 +294,35 @@ impl LauncherHandles {
                 let next_home = home_id
                     .and_then(|id| self.tiles.borrow().iter().position(|tile| tile.id == id))
                     .unwrap_or_else(|| self.home_apps_last_focus.get().min(max_idx));
-                let next_grid = grid_id
-                    .and_then(|id| self.tiles.borrow().iter().position(|tile| tile.id == id))
-                    .unwrap_or_else(|| self.grid_last_focus.get().min(max_idx));
+                let found = grid_id
+                    .and_then(|id| self.tiles.borrow().iter().position(|tile| tile.id == id));
+                let quick = self.tiles.borrow().len().min(COLUMNS);
+                let next_grid = match (grid_slot, found) {
+                    (GridSlot::Quick(_), Some(i)) if i < quick => GridSlot::Quick(i),
+                    (_, Some(i)) => GridSlot::All(i),
+                    (GridSlot::Quick(k), None) => GridSlot::Quick(k.min(quick.saturating_sub(1))),
+                    (GridSlot::All(i), None) => GridSlot::All(i.min(max_idx)),
+                };
                 self.home_apps_last_focus.set(next_home);
                 window.set_home_anchor(next_home as i32);
                 self.grid_last_focus.set(next_grid);
-                let active = if window.get_grid_view() {
-                    next_grid
-                } else {
-                    next_home
-                };
-                self.state.set(active);
-                window.set_focused_index(active as i32);
-                self.sync_grid_scroll(window, next_grid, self.tiles.borrow().len());
                 self.cancel_hold(window);
                 window.set_mode(MODE_BROWSE);
                 window.set_menu_items(menu_model(&[]));
                 window.set_side_menu_open(false);
                 window.set_hamburger_focused(false);
+                window.set_widget_control(-1);
+                if window.get_grid_view() {
+                    self.set_grid_slot(window, next_grid);
+                    if self.tiles.borrow().is_empty() {
+                        self.focus_menu_button(window, FocusSection::Grid);
+                    }
+                } else {
+                    self.state.set(next_home);
+                    window.set_focused_index(next_home as i32);
+                    window.set_widgets_focused(self.home_section.get() == HomeSection::Widgets);
+                    self.sync_grid_scroll(window, next_grid.app(), self.tiles.borrow().len());
+                }
                 self.log_drawer(window);
             }
             Update::Running(running) => *self.running.borrow_mut() = running,
@@ -324,8 +386,7 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
         views: Rc::new(slint::VecModel::default()),
         state: Rc::new(Cell::new(0)),
         home_apps_last_focus: Rc::new(Cell::new(0)),
-        widget_last_focus: Rc::new(Cell::new(0)),
-        grid_last_focus: Rc::new(Cell::new(0)),
+        grid_last_focus: Rc::new(Cell::new(GridSlot::Quick(0))),
         home_section: Rc::new(Cell::new(HomeSection::Apps)),
         pre_hamburger: Rc::new(Cell::new(FocusSection::HomeApps)),
         hold_timer: Rc::new(slint::Timer::default()),
@@ -349,17 +410,6 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
             if let Some(w) = clock_weak.upgrade() {
                 w.set_clock_text(local_time_text().into());
                 w.set_date_text(local_date_text().into());
-            }
-        },
-    );
-
-    let weak = window.as_weak();
-    handles.toast_timer.start(
-        slint::TimerMode::SingleShot,
-        Duration::from_millis(TOAST_MS),
-        move || {
-            if let Some(w) = weak.upgrade() {
-                w.set_toast("".into());
             }
         },
     );
@@ -393,12 +443,8 @@ fn wire_focus(window: &MainWindow, handles: &Rc<LauncherHandles>) {
                 w.set_hamburger_focused(false);
                 match h.pre_hamburger.get() {
                     FocusSection::Grid => {
-                        let next = h.grid_last_focus.get().min(count.saturating_sub(1));
+                        h.set_grid_slot(&w, h.last_grid_slot());
                         w.set_grid_view(true);
-                        w.set_widgets_focused(false);
-                        h.state.set(next);
-                        w.set_focused_index(next as i32);
-                        h.sync_grid_scroll(&w, next, count);
                     }
                     FocusSection::HomeWidgets => {
                         h.home_section.set(HomeSection::Widgets);
@@ -418,44 +464,41 @@ fn wire_focus(window: &MainWindow, handles: &Rc<LauncherHandles>) {
         }
 
         if w.get_grid_view() {
-            let current = h.state.get().min(count.saturating_sub(1));
-            if direction == Direction::Up && (count == 0 || current < COLUMNS) {
-                h.pre_hamburger.set(FocusSection::Grid);
-                h.grid_last_focus.set(current);
-                w.set_hamburger_focused(true);
-                return;
-            }
-            let next = grid_focus(h.state.get(), count, direction);
-            h.state.set(next);
-            h.grid_last_focus.set(next);
-            w.set_focused_index(next as i32);
-            h.sync_grid_scroll(&w, next, count);
-            if smoke_mode() {
-                if let Some(tile) = h.tiles.borrow().get(next) {
-                    println!("LAUNCHER_TILE_SELECTED id={}", tile.id);
+            match grid_slot_focus(h.last_grid_slot(), count, direction) {
+                GridMove::MenuButton => h.focus_menu_button(&w, FocusSection::Grid),
+                GridMove::Slot(slot) => {
+                    h.set_grid_slot(&w, slot);
+                    if smoke_mode() {
+                        if let Some(tile) = h.tiles.borrow().get(slot.app()) {
+                            println!("LAUNCHER_TILE_SELECTED id={}", tile.id);
+                        }
+                    }
                 }
             }
             return;
         }
 
         if w.get_widgets_focused() {
+            let control = w.get_widget_control();
+            if control >= 0 {
+                match direction {
+                    Direction::Left => w.set_widget_control((control - 1).max(0)),
+                    Direction::Right => w.set_widget_control((control + 1).min(2)),
+                    Direction::Up | Direction::Down => {}
+                }
+                return;
+            }
             match direction {
-                // Only slot 0 (MediaWidget) is populated; empty slots 1 & 2 are skipped.
-                Direction::Left | Direction::Right => {
-                    h.widget_last_focus.set(0);
-                    w.set_widget_focused_index(0);
-                }
-                Direction::Up => {
-                    h.pre_hamburger.set(FocusSection::HomeWidgets);
-                    w.set_hamburger_focused(true);
-                }
+                // Only the media widget is populated; the empty slots are skipped.
+                Direction::Left | Direction::Right => {}
+                Direction::Up => h.focus_menu_button(&w, FocusSection::HomeWidgets),
                 Direction::Down => {
                     if count > 0 {
                         h.home_section.set(HomeSection::Apps);
-                        w.set_widgets_focused(false);
                         let next = h.home_apps_last_focus.get().min(count.saturating_sub(1));
                         h.state.set(next);
                         w.set_focused_index(next as i32);
+                        w.set_widgets_focused(false);
                     }
                 }
             }
@@ -465,9 +508,7 @@ fn wire_focus(window: &MainWindow, handles: &Rc<LauncherHandles>) {
         match direction {
             Direction::Up => {
                 h.home_section.set(HomeSection::Widgets);
-                h.widget_last_focus.set(0);
                 w.set_widgets_focused(true);
-                w.set_widget_focused_index(0);
             }
             // Home apps row Down is a no-op per T996; Grid opens via Menu -> Apps.
             Direction::Down => {}
@@ -529,6 +570,30 @@ fn wire_actions(
     };
 
     {
+        let h = handles.clone();
+        let weak = window.as_weak();
+        window.on_widget_ok(move || {
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match usize::try_from(w.get_widget_control()) {
+                Ok(control) => {
+                    // Placeholder buttons: there is no media IPC yet.
+                    if let Some(op) = MEDIA_ACTIONS.get(control) {
+                        h.debug.log("LAUNCHER_ACTION", |fields| {
+                            fields.push_str(" op=");
+                            fields.push_str(op);
+                        });
+                    }
+                }
+                Err(_) => {
+                    w.set_widget_control(1);
+                    h.log_focus(&w);
+                }
+            }
+        });
+    }
+    {
         let a = activate.clone();
         let h = handles.clone();
         window.on_activate(move || a(h.state.get()));
@@ -536,12 +601,12 @@ fn wire_actions(
     {
         let held = handles.held.clone();
         let fired = handles.hold_fired.clone();
-        let timer = handles.hold_timer.clone();
+        let h = handles.clone();
         let weak = window.as_weak();
         window.on_ok_pressed(move || {
             held.set(true);
             fired.set(false);
-            timer.restart();
+            start_hold_timer(&h, weak.clone());
             if let Some(w) = weak.upgrade() {
                 w.set_pressed(true);
             }
@@ -569,30 +634,32 @@ fn wire_actions(
             }
         });
     }
-    {
-        let h = handles.clone();
-        let held = handles.held.clone();
-        let fired = handles.hold_fired.clone();
-        let weak = window.as_weak();
-        handles.hold_timer.start(
-            slint::TimerMode::SingleShot,
-            Duration::from_millis(HOLD_MS),
-            move || {
-                if held.get() {
-                    fired.set(true);
-                    if let Some(w) = weak.upgrade() {
-                        if !h.tiles.borrow().is_empty() {
-                            w.set_menu_items(menu_model(&["Start", "Activate", "Stop", "Status"]));
-                            w.set_menu_selected(0);
-                            h.log_menu_open();
-                        }
-                    }
-                }
-            },
-        );
-    }
 
     activate
+}
+
+/// Opens the tile context menu when OK stays down for `HOLD_MS`.
+fn start_hold_timer(handles: &Rc<LauncherHandles>, weak: slint::Weak<MainWindow>) {
+    // Weak: the timer is owned by the handles.
+    let h = Rc::downgrade(handles);
+    handles.hold_timer.start(
+        slint::TimerMode::SingleShot,
+        Duration::from_millis(HOLD_MS),
+        move || {
+            let (Some(h), Some(w)) = (h.upgrade(), weak.upgrade()) else {
+                return;
+            };
+            if !h.held.get() {
+                return;
+            }
+            h.hold_fired.set(true);
+            if !h.tiles.borrow().is_empty() {
+                w.set_menu_items(menu_model(&["Start", "Activate", "Stop", "Status"]));
+                w.set_menu_selected(0);
+                h.log_menu_open();
+            }
+        },
+    );
 }
 
 fn wire_pointer_and_menus(
@@ -601,30 +668,24 @@ fn wire_pointer_and_menus(
     activate: Rc<dyn Fn(usize)>,
     sender: SyncSender<Command>,
 ) {
-    {
+    for quick in [false, true] {
         let h = handles.clone();
         let weak = window.as_weak();
-        window.on_tile_hovered(move |index| {
+        let hovered = move |index: i32| {
             if let Some(w) = weak.upgrade() {
                 if w.get_side_menu_open() || w.get_menu_items().row_count() > 0 {
                     return;
                 }
                 h.cancel_hold(&w);
-                w.set_hamburger_focused(false);
-                w.set_widgets_focused(false);
-                let index = index.max(0) as usize;
-                h.state.set(index);
-                if w.get_grid_view() {
-                    h.grid_last_focus.set(index);
-                    h.sync_grid_scroll(&w, index, h.tiles.borrow().len());
-                } else {
-                    h.home_section.set(HomeSection::Apps);
-                    h.home_apps_last_focus.set(index);
-                }
-                w.set_focused_index(index as i32);
+                h.focus_tile(&w, index.max(0) as usize, quick);
                 h.log_focus(&w);
             }
-        });
+        };
+        if quick {
+            window.on_quick_hovered(hovered);
+        } else {
+            window.on_tile_hovered(hovered);
+        }
     }
     {
         let h = handles.clone();
@@ -637,15 +698,8 @@ fn wire_pointer_and_menus(
             if w.get_side_menu_open() || w.get_menu_items().row_count() > 0 {
                 return;
             }
-            w.set_hamburger_focused(false);
-            w.set_widgets_focused(false);
-            if w.get_grid_view() {
-                h.grid_last_focus.set(index);
-            } else {
-                h.home_section.set(HomeSection::Apps);
-                h.home_apps_last_focus.set(index);
-            }
-            h.state.set(index);
+            // Slint set quick-focused to the section of the clicked tile.
+            h.focus_tile(&w, index, w.get_quick_focused());
             activate(index);
         });
     }
@@ -666,52 +720,46 @@ fn wire_pointer_and_menus(
                     Direction::Up
                 };
                 let count = h.tiles.borrow().len();
-                let next = if w.get_grid_view() {
-                    grid_focus(h.state.get(), count, direction)
-                } else {
-                    page_focus(h.state.get(), count, direction)
-                };
-                h.state.set(next);
+                w.set_widget_control(-1);
                 if w.get_grid_view() {
-                    h.grid_last_focus.set(next);
-                    h.sync_grid_scroll(&w, next, count);
+                    // The wheel never leaves the tiles for the menu button.
+                    if let GridMove::Slot(slot) =
+                        grid_slot_focus(h.last_grid_slot(), count, direction)
+                    {
+                        h.set_grid_slot(&w, slot);
+                    }
                 } else {
+                    let next = page_focus(h.state.get(), count, direction);
+                    h.state.set(next);
                     h.home_section.set(HomeSection::Apps);
                     h.home_apps_last_focus.set(next);
+                    w.set_focused_index(next as i32);
                 }
-                w.set_focused_index(next as i32);
                 h.log_focus(&w);
             }
         });
     }
-    {
+    for quick in [false, true] {
         let h = handles.clone();
         let weak = window.as_weak();
-        window.on_tile_context_menu(move |index| {
+        let context_menu = move |index: i32| {
             if let Some(w) = weak.upgrade() {
                 if w.get_side_menu_open() {
                     return;
                 }
                 h.cancel_hold(&w);
-                w.set_hamburger_focused(false);
-                w.set_widgets_focused(false);
-                let index = index.max(0) as usize;
-                h.state.set(index);
-                if w.get_grid_view() {
-                    h.grid_last_focus.set(index);
-                    h.sync_grid_scroll(&w, index, h.tiles.borrow().len());
-                } else {
-                    h.home_section.set(HomeSection::Apps);
-                    h.home_apps_last_focus.set(index);
-                }
-                w.set_focused_index(index as i32);
-                w.set_side_menu_open(false);
+                h.focus_tile(&w, index.max(0) as usize, quick);
                 w.set_menu_items(menu_model(&["Start", "Activate", "Stop", "Status"]));
                 w.set_menu_selected(0);
                 h.log_focus(&w);
                 h.log_menu_open();
             }
-        });
+        };
+        if quick {
+            window.on_quick_context_menu(context_menu);
+        } else {
+            window.on_tile_context_menu(context_menu);
+        }
     }
     {
         let weak = window.as_weak();
@@ -768,6 +816,9 @@ fn wire_pointer_and_menus(
                     w.set_side_menu_open(false);
                 } else if w.get_menu_items().row_count() > 0 {
                     w.set_menu_items(menu_model(&[]));
+                } else if w.get_widget_control() >= 0 {
+                    w.set_widget_control(-1);
+                    h.log_focus(&w);
                 } else if w.get_grid_view() {
                     h.exit_grid_to_home(&w);
                     h.log_focus(&w);
@@ -790,12 +841,10 @@ fn wire_pointer_and_menus(
                 if count > 0 {
                     h.home_section.set(HomeSection::Apps);
                     h.home_apps_last_focus.set(0);
-                    w.set_hamburger_focused(false);
                 } else {
                     h.home_section.set(HomeSection::Widgets);
-                    h.widget_last_focus.set(0);
-                    w.set_hamburger_focused(false);
                 }
+                w.set_hamburger_focused(false);
                 h.exit_grid_to_home(&w);
                 h.log_focus(&w);
                 h.log_drawer(&w);
@@ -828,6 +877,8 @@ fn wire_pointer_and_menus(
                         h.enter_grid(&w);
                         h.log_focus(&w);
                     }
+                    2 => show_toast(&w, &h.toast_timer, "Widgets are not available yet"),
+                    3 => show_toast(&w, &h.toast_timer, "Settings are not available yet"),
                     _ => {}
                 }
                 h.log_drawer(&w);
@@ -890,24 +941,31 @@ pub fn local_time_text() -> String {
     format!("{}:{:02}", tm.tm_hour, tm.tm_min)
 }
 
-/// Formats the local date as `Sat, Dec 26`.
+/// Formats `tm` date values (`wday` 0 = Sunday, `mon` 0 = January) as
+/// `Sat 26 Dec`; values out of range give that fallback text.
 #[must_use]
-pub fn local_date_text() -> String {
+pub fn format_date_text(wday: i32, mday: i32, mon: i32) -> String {
     const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
+    let day = usize::try_from(wday).ok().and_then(|i| DAYS.get(i));
+    let month = usize::try_from(mon).ok().and_then(|i| MONTHS.get(i));
+    match (day, month) {
+        (Some(day), Some(month)) if (1..=31).contains(&mday) => format!("{day} {mday} {month}"),
+        _ => "Sat 26 Dec".into(),
+    }
+}
+
+/// Formats the local date as `Sat 26 Dec`.
+#[must_use]
+pub fn local_date_text() -> String {
     let now = unsafe { libc::time(std::ptr::null_mut()) };
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     // SAFETY: `now` and `tm` are valid stack pointers for `localtime_r`.
     let ok = unsafe { libc::localtime_r(&now, &mut tm) };
     if ok.is_null() {
-        return "Sat, Dec 26".into();
+        return format_date_text(-1, 0, -1);
     }
-    let wday = usize::try_from(tm.tm_wday).ok().and_then(|i| DAYS.get(i));
-    let mon = usize::try_from(tm.tm_mon).ok().and_then(|i| MONTHS.get(i));
-    match (wday, mon) {
-        (Some(day), Some(month)) => format!("{day}, {month} {}", tm.tm_mday),
-        _ => "Sat, Dec 26".into(),
-    }
+    format_date_text(tm.tm_wday, tm.tm_mday, tm.tm_mon)
 }

@@ -6,3 +6,8 @@ Files adapted: ui/theme.slint, ui/home.slint (theme colours, u = width/1920
 scaling, 6-column 16:9 tile grid, centre-anchored focus/press zoom, focus
 ring, idle sway and sheen).
 Licensed under the MIT License; see LICENSE-MIT.
+
+Plus Jakarta Sans — Copyright 2020 The Plus Jakarta Sans Project Authors
+(https://github.com/tokotype/PlusJakartaSans)
+File: assets/fonts/PlusJakartaSans-Variable.ttf
+Licensed under the SIL Open Font License 1.1; see assets/fonts/OFL.txt.

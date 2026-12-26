@@ -1,3 +1,23 @@
+import "../assets/fonts/PlusJakartaSans-Variable.ttf";
 import { Dir, Theme } from "theme.slint";
-export { Dir, Theme }
+import { Elevation } from "theme.slint";
+export { Dir, Theme, Elevation }
 export { MainWindow, TileView } from "home.slint";
+
+/// Test-only probe: one line of text that nothing can clip.
+export component FontProbe inherits Window {
+    in property <string> text: "Albox 9:41";
+    in property <length> size: 48px;
+    in property <string> font-family;
+    in property <int> font-weight: 400;
+    background: black;
+    Text {
+        x: 10px;
+        y: 10px;
+        text: root.text;
+        color: white;
+        font-size: root.size;
+        font-family: root.font-family;
+        font-weight: root.font-weight;
+    }
+}

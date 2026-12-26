@@ -46,8 +46,9 @@ pub fn valid_id(id: &str) -> bool {
 }
 
 /// Cinema-grade Albox 4K dark-surface tile fills paired with `#F4F6FA` ink.
-pub const TILE_PALETTE: [&str; 7] = [
-    "#2e6da4", "#b8533e", "#6f4a9e", "#a63a48", "#454e5e", "#266f6b", "#a87b28",
+pub const TILE_PALETTE: [&str; 10] = [
+    "#2e6da4", "#b8533e", "#6f4a9e", "#a63a48", "#454e5e", "#266f6b", "#a87b28", "#3c5e8a",
+    "#8f4d5d", "#3b7a5e",
 ];
 
 /// Only dispatcher-supplied entries become installed-app tiles. Never resolve icon paths.
