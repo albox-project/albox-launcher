@@ -1,5 +1,5 @@
 import { Theme, Elevation } from "theme.slint";
-import { ShadowRing, StatusShadow } from "components/shadow.slint";
+import { ShadowRing, StatusShadow, TileRestShadow } from "components/shadow.slint";
 import { TileView, AppTile } from "components/tile.slint";
 import { RoundButton } from "components/round_button.slint";
 import { StatusBar } from "components/status_bar.slint";
@@ -44,6 +44,10 @@ export component MainWindow inherits Window {
     // Six-column 4K÷2 geometry in 1920×1080 logical units.
     out property <int> columns: 6;
     out property <int> page-start: floor(max(0, root.home-index) / 6) * 6;
+    // page-start as the cached home backdrop reads it: set only when the page
+    // changes, so a focus move inside a page leaves the cached layer valid.
+    property <int> rest-page-start: 0;
+    changed page-start => { root.rest-page-start = root.page-start; }
     in-out property <int> grid-scroll-row: 0;
     out property <int> grid-visible-rows: 3;
     out property <length> u: min(root.width / 1920, root.height / 1080);
@@ -103,6 +107,11 @@ export component MainWindow inherits Window {
     // Motion state: unit-less floats only so resizing never starts an animation.
     out property <float> grid-t: root.grid-view ? 1 : 0;
     animate grid-t { duration: 380ms; easing: ease-in-out; }
+    // grid-t == 1 as the cached wallpaper layer reads it: set only here, so a
+    // push frame does not redraw that layer. Nothing inside a cached layer may
+    // read grid-t itself.
+    property <bool> grid-settled: false;
+    changed grid-t => { root.grid-settled = root.grid-t == 1; }
     // The home/grid push: home leaves upwards, the grid enters from below.
     out property <length> home-shift: -1080 * root.u * root.grid-t;
     property <length> grid-shift: 1080 * root.u * (1 - root.grid-t);
@@ -280,8 +289,10 @@ export component MainWindow inherits Window {
         }
     }
 
-    // Dual-layer cached static home backdrop (wallpaper, rest shadows, empty
-    // widget slots, "Apps" heading). The moving copy follows the push.
+    // Dual-layer cached static home backdrop (wallpaper, rest shadows of the
+    // menu button, status pill, widget and app tiles, empty widget slots, "Apps"
+    // heading). The moving copy follows the push and also holds the settled
+    // grid's rest shadows in its wallpaper layer.
     for moving in [true, false]: Rectangle {
         x: 0px; y: 0px; width: 0px; height: 0px;
         visible: moving ? root.grid-t > 0 || root.warming : root.grid-t == 0;
@@ -319,6 +330,21 @@ export component MainWindow inherits Window {
                     pill-y: root.status-y;
                     pill-width: root.status-width;
                 }
+                // Grid rest shadows at their settled place, cached in the moving copy's
+                // wallpaper layer. Read only grid-settled, the scroll row, the catalogue
+                // and geometry here: never grid-t, grid-shift, home-shift or focus.
+                for k in min(6, root.tiles.length): TileRestShadow {
+                    visible: moving && root.grid-settled && Elevation.still;
+                    u: root.u;
+                    tile-x: root.row-x + k * root.tile-pitch;
+                    tile-y: root.grid-quick-y;
+                }
+                for i in root.tiles.length: TileRestShadow {
+                    visible: moving && root.grid-settled && Elevation.still && root.tile-in-grid(i);
+                    u: root.u;
+                    tile-x: root.tile-x(i);
+                    tile-y: root.grid-row1-y + (floor(i / 6) - root.grid-scroll-row) * root.grid-row-pitch;
+                }
             }
             ShadowRing {
                 visible: moving ? Elevation.live && root.grid-t < 1 : Elevation.still;
@@ -334,6 +360,26 @@ export component MainWindow inherits Window {
                 target-y: root.card-y - 30 * root.u + (moving ? root.home-shift : 0px);
                 target-width: 656 * root.u;
                 target-height: 656 * root.u;
+            }
+            // Rest shadows of the home row tiles.
+            for k in min(6, root.tiles.length - root.rest-page-start): TileRestShadow {
+                visible: moving ? Elevation.live && root.grid-t < 1 : Elevation.still;
+                u: root.u;
+                tile-x: root.row-x + k * root.tile-pitch;
+                tile-y: root.row-y + (moving ? root.home-shift : 0px);
+            }
+            // Grid rest shadows while the grid moves, drawn per frame.
+            for k in min(6, root.tiles.length): TileRestShadow {
+                visible: moving && Elevation.live && root.grid-t > 0 && !root.grid-settled;
+                u: root.u;
+                tile-x: root.row-x + k * root.tile-pitch;
+                tile-y: root.grid-quick-y + root.grid-shift;
+            }
+            for i in root.tiles.length: TileRestShadow {
+                visible: moving && Elevation.live && root.grid-t > 0 && !root.grid-settled && root.tile-in-grid(i);
+                u: root.u;
+                tile-x: root.tile-x(i);
+                tile-y: root.tile-y(i);
             }
             for k in 2: EmptyWidgetSlot {
                 visible: !moving || root.grid-t < 1;

@@ -236,6 +236,7 @@ def build():
         "tile-home-focus.png": plain(
             320, 182, 14, [(28, 64, BLACK, 0.56), (8, 20, BLACK, 0.36)]
         ),
+        "tile-rest.png": plain(272, 154, 12, [(8, 20, BLACK, 0.24)]),
         "tile-grid-focus.png": plain(320, 182, 14, [(20, 44, BLACK, 0.48)]),
         "widget-rest.png": plain(576, 576, 18, WIDGET_REST),
         "menu-rest.png": plain(56, 56, 28, MENU_REST),

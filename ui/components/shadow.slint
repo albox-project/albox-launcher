@@ -103,6 +103,26 @@ export component ShadowRing inherits Rectangle {
     }
 }
 
+/// Rest shadow of an app tile whose rest rect (272x154u) has its top left
+/// at (tile-x, tile-y) in the parent's coordinates.
+export component TileRestShadow inherits ShadowRing {
+    in property <length> u;
+    in property <length> tile-x;
+    in property <length> tile-y;
+    source: @image-url("../../assets/shadows/tile-rest.png");
+    mask-width: 152;
+    mask-height: 93;
+    body-x: 8;
+    body-y: 6;
+    body-width: 136;
+    body-height: 77;
+    inset: 6;
+    target-x: root.tile-x - 16 * root.u;
+    target-y: root.tile-y - 12 * root.u;
+    target-width: 304 * root.u;
+    target-height: 186 * root.u;
+}
+
 /// Rest shadow of the status pill for any width: two ends and a stretched
 /// one-column middle. Placed in the parent's coordinates from the pill rect.
 export component StatusShadow inherits Rectangle {

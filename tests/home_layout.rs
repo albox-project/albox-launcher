@@ -852,6 +852,7 @@ fn drawn_area(mask: &str) -> f32 {
         "widget-focus-extra" => ring(350.0, 350.0, 296.0, 296.0, 9.0),
         "menu-focus-extra" => 4.0 * 68.0 * 68.0,
         "drawer-edge" => 66.0 * 1080.0,
+        "tile-rest" => ring(152.0, 93.0, 136.0, 77.0, 6.0),
         "drawer-row-focus" => 4.0 * 210.0 * 44.0,
         "scroll-pill" => 4.0 * 46.0 * 35.0,
         _ => unreachable!("{mask}"),
@@ -926,17 +927,17 @@ fn live_shadow_pixels_stay_under_the_cap() {
     rest();
     app.open_grid_by_keys();
     advance(190);
-    measure(
-        "grid_open",
-        &[
-            "drawer-edge",
-            "drawer-row-focus",
-            "widget-rest",
-            "tile-grid-focus",
-            "tile-home-focus",
-            "scroll-pill",
-        ],
-    );
+    let mut grid_open = vec![
+        "drawer-edge",
+        "drawer-row-focus",
+        "widget-rest",
+        "tile-grid-focus",
+        "tile-home-focus",
+        "scroll-pill",
+    ];
+    // Rest rings: home 6, Quick access 6 and All apps rows 1 and 2.
+    grid_open.extend(["tile-rest"; 24]);
+    measure("grid_open", &grid_open);
 
     rest();
     app.tap(Key::RightArrow);
@@ -978,6 +979,7 @@ fn shadow_masks_match_their_spec() {
         ),
         ("status-rest.png", (129, 51), (64, 23), 0.34),
         ("drawer-row-focus.png", (210, 44), (105, 20), 0.36),
+        ("tile-rest.png", (152, 93), (76, 44), 0.24),
     ];
     for (name, size, (x, y), expected) in deep {
         let (w, h, alpha) = mask(name);
@@ -2049,4 +2051,377 @@ fn round_buttons_draw_the_exports() {
         (mx, my),
         70.0,
     );
+}
+
+/// One scene three ways: all shadows, without the live ones, without any.
+struct Lit {
+    on: Frame,
+    still: Frame,
+    off: Frame,
+}
+
+fn lit(app: &App) -> Lit {
+    Lit {
+        on: app.render(),
+        still: app.render_without_shadows(false),
+        off: app.render_without_shadows(true),
+    }
+}
+
+/// 2u below the bottom edge of the tile whose rest top left is (x, y).
+fn under_tile(x: f32, y: f32) -> [(f32, f32); 3] {
+    [60.0, 136.0, 212.0].map(|dx| (x + dx, y + 156.0))
+}
+
+fn alpha(a: &Frame, off: &Frame, x: f32, y: f32) -> f32 {
+    1.0 - a.luma(x, y) / off.luma(x, y)
+}
+
+/// The visible probe point with the brightest background, if bright enough to measure.
+fn pick(lit: &Lit, points: &[(f32, f32)]) -> Option<(f32, f32)> {
+    points
+        .iter()
+        .copied()
+        .max_by(|a, b| lit.off.luma(a.0, a.1).total_cmp(&lit.off.luma(b.0, b.1)))
+        .filter(|&(x, y)| lit.off.luma(x, y) >= 40.0)
+}
+
+/// Alpha range a single tile rest ring of the committed mask may show at the
+/// pixel, for a tile at (x, y) at u = 1: any sample within 1px of its centre,
+/// as the renderer snaps the ring to whole pixels, +-0.025 for 8-bit rounding.
+fn ring_alpha(x: f32, y: f32, (px, py): (f32, f32)) -> (f32, f32) {
+    let (width, height, data) = mask("tile-rest.png");
+    let at = |v: f32, size: usize| ((v / 2.0).max(0.0) as usize).min(size - 1);
+    let (mut low, mut high) = (1.0f32, 0.0f32);
+    for dx in [-1.0, 0.0, 1.0] {
+        for dy in [-1.0, 0.0, 1.0] {
+            let column = at(px.floor() + 0.5 + dx - (x - 16.0), width);
+            let row = at(py.floor() + 0.5 + dy - (y - 12.0), height);
+            let a = f32::from(data[row * width + column]) / 255.0;
+            low = low.min(a);
+            high = high.max(a);
+        }
+    }
+    (low - 0.025, high + 0.025)
+}
+
+/// Exactly one rest ring around the tile at (x, y), at the single-ring alpha
+/// below it and on both sides: its alpha below, and whether it is the cached
+/// one. `None` if no point below the tile can be measured.
+fn one_ring(
+    lit: &Lit,
+    (x, y): (f32, f32),
+    visible: &dyn Fn(f32, f32) -> bool,
+    what: &str,
+) -> Option<(f32, bool)> {
+    let seen = |points: &[(f32, f32)]| -> Vec<(f32, f32)> {
+        let points = points.iter().copied();
+        points.filter(|&(px, py)| visible(px, py)).collect()
+    };
+    let below = seen(&under_tile(x, y));
+    let (px, py) = pick(lit, &below)?;
+    let a_on = alpha(&lit.on, &lit.off, px, py);
+    let a_st = alpha(&lit.still, &lit.off, px, py);
+    let cached = (a_on - a_st).abs() <= 0.01;
+    let live = a_st <= 0.01;
+    let class = if cached { "cached" } else { "live" };
+    println!("{what} at {px},{py}: a_on={a_on:.3} a_st={a_st:.3} {class}");
+    assert!(
+        a_on >= 0.05,
+        "{what}: no rest shadow, a_on={a_on} a_st={a_st}"
+    );
+    assert!(
+        cached != live,
+        "{what}: not one ring, a_on={a_on} a_st={a_st}"
+    );
+    // The cached ring is read without the live shadows, which a focused
+    // neighbour casts onto these points.
+    let frame = if cached { &lit.still } else { &lit.on };
+    let sides = seen(&[(x - 3.0, y + 100.0), (x + 274.0, y + 100.0)]);
+    for point in below.into_iter().chain(sides) {
+        if lit.off.luma(point.0, point.1) < 40.0 {
+            continue;
+        }
+        let a = alpha(frame, &lit.off, point.0, point.1);
+        let (low, high) = ring_alpha(x, y, point);
+        assert!(
+            (low..=high).contains(&a),
+            "{what}: alpha {a:.3} at {point:?}, one ring gives {low:.3}..{high:.3}"
+        );
+    }
+    Some((a_on, cached))
+}
+
+fn assert_cached_rest_shadow(lit: &Lit, x: f32, y: f32, what: &str) {
+    let (_, cached) = one_ring(lit, (x, y), &|_, _| true, what)
+        .unwrap_or_else(|| panic!("{what}: no probe point to measure"));
+    assert!(cached, "{what}: drawn per frame");
+}
+
+fn assert_no_rest_shadow(lit: &Lit, x: f32, y: f32, what: &str) {
+    for (px, py) in under_tile(x, y) {
+        assert_eq!(
+            lit.on.rgb(px, py),
+            lit.off.rgb(px, py),
+            "{what}: shadow at {px},{py}"
+        );
+    }
+}
+
+/// Right of this the drawer and its edge shadow cover nothing.
+fn drawer_edge(ui: &MainWindow) -> f32 {
+    if ui.get_drawer_t() > 0.0 {
+        ui.get_drawer_x() + 546.0
+    } else {
+        0.0
+    }
+}
+
+#[test]
+fn home_tiles_have_one_cached_rest_shadow_each() {
+    let app = start(1920, 1080, 20);
+    let ui = &app.ui;
+    assert_eq!(ui.get_u(), 1.0);
+    let x = |k: usize| ui.get_row_x() + 304.0 * k as f32;
+
+    app.tap(Key::RightArrow);
+    advance(100);
+    let frames = lit(&app);
+    for k in 2..6 {
+        assert_cached_rest_shadow(&frames, x(k), ui.get_row_y(), &format!("moving, tile {k}"));
+    }
+    settle();
+
+    app.key(Key::UpArrow);
+    assert_eq!(ui.get_page_start(), 0);
+    let frames = lit(&app);
+    for k in 0..6 {
+        assert_cached_rest_shadow(&frames, x(k), ui.get_row_y(), &format!("page 0, tile {k}"));
+    }
+
+    app.key(Key::DownArrow);
+    for _ in 0..20 {
+        if ui.get_focused_index() == 18 {
+            break;
+        }
+        app.key(Key::RightArrow);
+    }
+    assert_eq!(ui.get_focused_index(), 18);
+    assert_eq!(ui.get_page_start(), 18);
+    app.key(Key::UpArrow);
+    assert!(ui.get_widgets_focused());
+    assert_eq!(ui.get_page_start(), 18);
+    let frames = lit(&app);
+    for k in 0..2 {
+        assert_cached_rest_shadow(
+            &frames,
+            x(k),
+            ui.get_row_y(),
+            &format!("last page, tile {k}"),
+        );
+    }
+    for k in 2..6 {
+        assert_no_rest_shadow(
+            &frames,
+            x(k),
+            ui.get_row_y(),
+            &format!("last page, empty {k}"),
+        );
+    }
+
+    app.open_grid_by_keys();
+    advance(50);
+    let frames = lit(&app);
+    let y = ui.get_row_y() + ui.get_home_shift();
+    let mut checked = 0;
+    for k in 2..6 {
+        let points = under_tile(x(k), y);
+        if points
+            .iter()
+            .all(|&(px, py)| px >= drawer_edge(ui) && px < 1920.0 && (0.0..1080.0).contains(&py))
+        {
+            assert_no_rest_shadow(&frames, x(k), y, &format!("push, empty {k}"));
+            checked += 1;
+        }
+    }
+    assert!(checked >= 3, "{checked} empty places checked");
+}
+
+#[test]
+fn grid_tiles_have_one_cached_rest_shadow_each() {
+    let app = start(1920, 1080, 20);
+    let ui = &app.ui;
+    assert_eq!(ui.get_u(), 1.0);
+    app.open_grid_by_keys();
+    settle();
+    let quick = |lit: &Lit, k: usize, shown: bool| {
+        let x = ui.get_row_x() + 304.0 * k as f32;
+        let what = format!("quick {k}");
+        if shown {
+            assert_cached_rest_shadow(lit, x, ui.get_grid_quick_y(), &what);
+        } else {
+            assert_no_rest_shadow(lit, x, ui.get_grid_quick_y(), &what);
+        }
+    };
+    let all = |lit: &Lit, i: usize, shown: bool| {
+        let (x, y) = (ui.invoke_tile_x(i as i32), ui.invoke_tile_y(i as i32));
+        let what = format!("all apps {i}");
+        if shown {
+            assert_cached_rest_shadow(lit, x, y, &what);
+        } else {
+            assert_no_rest_shadow(lit, x, y, &what);
+        }
+    };
+
+    app.tap(Key::RightArrow);
+    advance(100);
+    let frames = lit(&app);
+    (2..6).for_each(|k| quick(&frames, k, true));
+    (0..18).for_each(|i| all(&frames, i, true));
+    settle();
+
+    app.key(Key::UpArrow);
+    assert_eq!(ui.get_focus_zone(), 0);
+    let frames = lit(&app);
+    (0..6).for_each(|k| quick(&frames, k, true));
+    (0..18).for_each(|i| all(&frames, i, true));
+
+    app.key(Key::DownArrow);
+    for _ in 0..4 {
+        app.key(Key::DownArrow);
+    }
+    assert_eq!(
+        (
+            ui.get_quick_focused(),
+            ui.get_focused_index(),
+            ui.get_grid_scroll_row()
+        ),
+        (false, 19, 1)
+    );
+    let frames = lit(&app);
+    (6..19).for_each(|i| all(&frames, i, true));
+    (20..24).for_each(|i| all(&frames, i, false));
+    // Nor where row 0, scrolled out above the view, would be.
+    (0..6).for_each(|i| all(&frames, i, false));
+
+    app.snapshot(4);
+    settle();
+    for _ in 0..3 {
+        if ui.get_focus_zone() == 0 {
+            break;
+        }
+        app.key(Key::UpArrow);
+    }
+    assert_eq!(ui.get_focus_zone(), 0);
+    let frames = lit(&app);
+    (0..4).for_each(|k| quick(&frames, k, true));
+    (0..4).for_each(|i| all(&frames, i, true));
+    (4..6).for_each(|k| quick(&frames, k, false));
+    (4..6).for_each(|i| all(&frames, i, false));
+}
+
+fn assert_same_frame(a: &Frame, b: &Frame, time: u64) {
+    let rgb = |p: &PremultipliedRgbaColor| (p.red, p.green, p.blue);
+    let pairs = a.pixels.iter().zip(&b.pixels);
+    let differ = pairs.filter(|(a, b)| rgb(a) != rgb(b)).count();
+    assert_eq!(
+        differ, 0,
+        "{time} ms: pixels differ at the live/cached switch"
+    );
+}
+
+/// One ring on every visible tile of the home row, Quick access and All apps,
+/// and how many tiles of each could be measured.
+fn pushed_rest_shadows(app: &App, lit: &Lit, time: &str) -> [usize; 3] {
+    let ui = &app.ui;
+    let edge = drawer_edge(ui);
+    let visible = |x: f32, y: f32| {
+        let status = x >= ui.get_status_x() && (44.0..100.0).contains(&y);
+        let button = (64.0..120.0).contains(&x) && (44.0..100.0).contains(&y);
+        // The focused first column casts its live shadow into the gap right of it.
+        let gap = (ui.get_row_x() + 272.0..ui.get_row_x() + 304.0).contains(&x);
+        let on_canvas = (0.0..1920.0).contains(&x) && (0.0..1080.0).contains(&y);
+        on_canvas && x >= edge && !status && !button && !gap
+    };
+    let mut counts = [0; 3];
+    let (mut low, mut high) = (1.0f32, 0.0f32);
+    let mut probe = |group: usize, x: f32, y: f32, k: usize| {
+        let what = format!("{time}, group {group}, tile {k}");
+        if let Some((a_on, _)) = one_ring(lit, (x, y), &visible, &what) {
+            counts[group] += 1;
+            low = low.min(a_on);
+            high = high.max(a_on);
+        }
+    };
+    let shift = ui.get_home_shift();
+    for k in 1..6 {
+        let x = ui.get_row_x() + 304.0 * k as f32;
+        probe(0, x, ui.get_row_y() + shift, k);
+        probe(1, x, ui.get_grid_quick_y() + shift + 1080.0, k);
+    }
+    for i in 0..18 {
+        probe(2, ui.invoke_tile_x(i as i32), ui.invoke_tile_y(i as i32), i);
+    }
+    println!("{time} counts (home, quick, all): {counts:?} a_on {low:.3}..{high:.3}");
+    counts
+}
+
+#[test]
+fn tile_rest_shadows_follow_the_push_once() {
+    let app = start(1920, 1080, 20);
+    let ui = &app.ui;
+    assert_eq!(ui.get_u(), 1.0);
+
+    app.open_grid_by_keys();
+    let mut at = 0;
+    let mut last = None;
+    // 150..170: the grid's tiles come into view early in the push.
+    for time in [1, 50, 150, 160, 170, 190, 330, 379, 380, 780] {
+        advance(time - at);
+        at = time;
+        let frames = lit(&app);
+        let [home, quick, all] = pushed_rest_shadows(&app, &frames, &format!("open {time}"));
+        match time {
+            1 | 50 => assert!(home >= 3),
+            190 => assert!(home >= 3 && quick >= 3),
+            330 => assert!(quick >= 4 && all >= 10),
+            150 | 160 => {}
+            170 => assert!(quick >= 3),
+            _ => assert!(quick >= 4 && all >= 15),
+        }
+        // Live rings give way to cached ones without a visible step.
+        match time {
+            379 => last = Some(app.render()),
+            380 | 780 => assert_same_frame(last.as_ref().unwrap(), &frames.on, time),
+            _ => {}
+        }
+        if time == 190 {
+            // No ghost of the cached rings at the settled All apps row 1.
+            let mut checked = 0;
+            for i in 0..6 {
+                let (x, y) = (ui.invoke_tile_x(i), ui.get_grid_row1_y());
+                if under_tile(x, y).iter().all(|p| p.0 >= drawer_edge(ui)) {
+                    assert_no_rest_shadow(&frames, x, y, &format!("ghost {i}"));
+                    checked += 1;
+                }
+            }
+            assert!(checked >= 3, "{checked} ghost places checked");
+        }
+    }
+
+    advance(70);
+    app.render();
+    app.tap(Key::Home);
+    let mut at = 0;
+    for time in [0, 1, 190, 379, 380, 780] {
+        advance(time - at);
+        at = time;
+        let frames = lit(&app);
+        let [home, quick, all] = pushed_rest_shadows(&app, &frames, &format!("close {time}"));
+        match time {
+            0 | 1 => assert!(quick >= 4 && all >= 15),
+            190 => assert!(home >= 3 && quick >= 3),
+            _ => assert!(home >= 4),
+        }
+    }
 }
