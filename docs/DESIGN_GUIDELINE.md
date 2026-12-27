@@ -89,7 +89,7 @@ Cards scale **uniformly** from center (all children, text, radii, and icons scal
 | Element | Rest size | Focused size | Scale ratio | Visual treatment |
 |---|---|---|---|---|
 | **App card** (`Home` & `Grid`) | `544 × 308` | `640 × 364` | **`1.18×`** | Uniform scale (`+48 H / +28 V`), deep shadow, no ring |
-| **Widget card** (`Home` 1:1) | `1152 × 1152` | `1152 × 1152` | **`1.00×`** | No scale — `8px #F5A524` border (L1) → Enter to inner control (L2) |
+| **Widget card** (`Home` 1:1) | `1152 × 1152` | `1152 × 1152` | **`1.00×`** | No scale — `8px #F5A524@92%` border stays visible on both L1 and L2 inner focus |
 | **Widget slot** (`Launcher Widgets` page) | `1152 × 648` | `1152 × 648` | **`1.00×`** | No scale — `8px #F5A524` solid (attached) / `6px` dashed (empty `+` slot) |
 | **Buttons** (`Icon` & `Action`) | exact rest | exact rest | **`1.00×`** | Highlight only: `#F5A524` fill + `#0B0E14` ink + soft amber glow |
 | **Settings list row** | full width | full width | **`1.00×`** | `#1E2532` elevated fill, `8px` left `#F5A524` bar & `3px` hairline |

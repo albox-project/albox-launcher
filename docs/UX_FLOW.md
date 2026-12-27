@@ -19,11 +19,11 @@ Scope: **Home screen** and **Apps screen** remote-control (D-pad) UX behavior. M
 | **Widget card (L1)** | `Left` / `Right` | Move focus between **populated** widget slots | Skips empty slots |
 | **Widget card (L1)** | `Up` | Move focus to **`Menu button`** | — |
 | **Widget card (L1)** | `Down` | Move focus back down to the **App row** | Restores last focused app tile (or `App A`) |
-| **Widget card (L1)** | `OK` | Enter **Level 2 (inner focus)** inside the widget | Card stays `1.00×` (no scale), calm border |
+| **Widget card (L1)** | `OK` | Enter **Level 2 (inner focus)** inside the widget | Card stays `1.00×` (no scale), **`8px #F5A524@92%` border stays visible** |
 | **Widget card (L1)** | `Back` | Move focus down to **App row** | — |
 | **Widget inner control (L2)** | `Left` / `Right` | Move between controls (`Prev` ↔ `Pause` ↔ `Next`) | Controls stay fixed size (`1.00×`), highlight `#F5A524` only |
 | **Widget inner control (L2)** | `OK` | Trigger focused control (previous / play-pause / next) | Does **not** exit L2 |
-| **Widget inner control (L2)** | `Back` | Exit L2 back to **Widget card (L1)** | Restores `8px #F5A524` card border |
+| **Widget inner control (L2)** | `Back` | Exit L2 back to **Widget card (L1)** | Keeps `8px #F5A524@92%` card border visible on L1 |
 | **Menu button** | `OK` | Open **`Side menu overlay`** (`960 × 2160px`: `Home`, `Apps`, `Widgets`, `Settings`) | Button never scales (`1.00×`), `#F5A524` highlight |
 | **Menu button** | `Down` | Move focus to first populated widget, else `App A` | Same fallback chain as `Home` key |
 | **Menu button** | `Back` | Restore previous focus on Home | — |
