@@ -757,7 +757,10 @@ fn media_border_stays_lit_on_inner_focus() {
     let level2 = probes(app.render_without_shadows(false));
     for (a, b) in level1.as_flattened().iter().zip(level2.as_flattened()) {
         let same = a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 2);
-        assert!(amber(*b) && same, "level 2: {level2:?}, level 1: {level1:?}");
+        assert!(
+            amber(*b) && same,
+            "level 2: {level2:?}, level 1: {level1:?}"
+        );
     }
 }
 
