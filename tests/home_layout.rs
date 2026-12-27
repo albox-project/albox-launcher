@@ -237,8 +237,6 @@ impl App {
         self.render();
         tap(&self.window, Key::Return);
         self.assert_single_focus();
-        // As on screen: a frame reads the new values, which starts the fade.
-        self.render();
     }
 
     fn assert_single_focus(&self) {
@@ -2181,9 +2179,10 @@ fn home_tiles_have_one_cached_rest_shadow_each() {
     }
 
     app.open_grid_by_keys();
-    advance(1);
+    advance(50);
     let frames = lit(&app);
     let y = ui.get_quick_y();
+    assert_approx("row at 50 ms", y, ui.get_row_y());
     let mut checked = 0;
     for k in 2..6 {
         let points = under_tile(x(k), y);
@@ -2316,42 +2315,6 @@ fn pushed_rest_shadows(app: &App, lit: &Lit, time: &str) -> [usize; 2] {
 }
 
 #[test]
-fn cached_rest_shadows_take_over_without_a_step() {
-    let app = start(1920, 1080, 20);
-    let ui = &app.ui;
-    // No side menu closing over the two frames.
-    ui.invoke_side_menu_clicked(1);
-    app.render();
-    // The slide is a hair from its end: the rings are still drawn per frame.
-    advance(290);
-    assert!(ui.get_grid_t() < 1.0);
-    let frames = lit(&app);
-    let mut live = 0;
-    for i in 0..6 {
-        let (x, y) = (ui.invoke_tile_x(i), ui.invoke_tile_y(i));
-        if let Some((_, cached)) = one_ring(&frames, (x, y), &|_, _| true, &format!("moving {i}")) {
-            assert!(!cached, "tile {i}: cached before the end");
-            live += 1;
-        }
-    }
-    assert!(live >= 4, "{live} live rings");
-    advance(410);
-    assert_eq!(ui.get_grid_t(), 1.0);
-    // Exact, apart from the focused tile's shadow on the left: it moves by
-    // one level with the last fraction of the slide.
-    let end = app.render();
-    for y in 0..1080 {
-        for x in 390..1920 {
-            let (a, b) = (
-                frames.on.rgb(x as f32, y as f32),
-                end.rgb(x as f32, y as f32),
-            );
-            assert_eq!(a, b, "({x}, {y}) at the switch");
-        }
-    }
-}
-
-#[test]
 fn tile_rest_shadows_follow_the_push_once() {
     let app = start(1920, 1080, 20);
     let ui = &app.ui;
@@ -2359,21 +2322,24 @@ fn tile_rest_shadows_follow_the_push_once() {
 
     app.open_grid_by_keys();
     let mut at = 0;
-    // All apps rises with the row, from below the canvas.
-    for time in [1, 30, 100, 150, 299, 300, 700] {
+    let mut last = None;
+    // All apps starts to rise at 152 ms and is below the canvas until later.
+    for time in [1, 50, 150, 160, 170, 190, 330, 379, 380, 780] {
         advance(time - at);
         at = time;
         let frames = lit(&app);
-        // At 30 ms the row crosses the fading card's shadow: only the ghosts.
-        if time != 30 {
-            let [row, all] = pushed_rest_shadows(&app, &frames, &format!("open {time}"));
-            match time {
-                1 => assert!(row >= 3 && all == 0),
-                100 => assert!(row >= 3),
-                _ => assert!(row >= 4 && all >= 15),
-            }
+        let [row, all] = pushed_rest_shadows(&app, &frames, &format!("open {time}"));
+        match time {
+            1 | 50 | 150 | 160 | 170 | 190 => assert!(row >= 3 && all == 0),
+            _ => assert!(row >= 4 && all >= 15),
         }
-        if time == 30 {
+        // Live rings give way to cached ones without a visible step.
+        match time {
+            379 => last = Some(app.render()),
+            380 | 780 => assert_same_frame(last.as_ref().unwrap(), &frames.on, time),
+            _ => {}
+        }
+        if time == 190 {
             // No ghost of the cached rings at the settled All apps row 1.
             let mut checked = 0;
             for i in 0..6 {
@@ -2391,59 +2357,38 @@ fn tile_rest_shadows_follow_the_push_once() {
     app.render();
     app.tap(Key::Home);
     let mut at = 0;
-    for time in [0, 1, 100, 299, 300, 700] {
+    for time in [0, 1, 190, 379, 380, 780] {
         advance(time - at);
         at = time;
         let frames = lit(&app);
         let [row, all] = pushed_rest_shadows(&app, &frames, &format!("close {time}"));
         match time {
             0 | 1 => assert!(row >= 4 && all >= 15),
-            100 => assert!(row >= 3),
+            190 => assert!(row >= 3 && all == 0),
             _ => assert!(row >= 4 && all == 0),
         }
     }
 }
 
-/// Progress of the guide's cubic-bezier(0.22, 1, 0.36, 1) at time fraction `x`.
-fn ease(x: f32) -> f32 {
-    let x = x.clamp(0.0, 1.0);
-    let at = |a: f32, b: f32, s: f32| {
-        3.0 * (1.0 - s) * (1.0 - s) * s * a + 3.0 * (1.0 - s) * s * s * b + s * s * s
-    };
-    let (mut lo, mut hi) = (0.0, 1.0);
-    for _ in 0..40 {
-        let mid = (lo + hi) / 2.0;
-        if at(0.22, 0.36, mid) < x {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    at(1.0, 1.0, lo)
-}
-
-/// widget-alpha, quick-y, quick-label-y and all-shift `ms` after a change from a
-/// settled Home (`open`) or grid, at u 1 with the canvas at the origin.
-fn motion(ui: &MainWindow, ms: f32, open: bool) -> (f32, f32, f32, f32) {
+/// widget-alpha, quick-y, quick-label-y and all-shift at clock `t`, from the
+/// timing block, at u 1 with the canvas at the origin.
+fn motion(ui: &MainWindow, t: f32) -> (f32, f32, f32, f32) {
     let motion = ui.global::<Motion<'_>>();
-    let slid = ease(ms / motion.get_slide() as f32);
-    let fade = motion.get_fade() as f32;
-    let (alpha, p) = if open {
-        (1.0 - ease(ms / fade), slid)
-    } else {
-        let delay = motion.get_fade_in_delay() as f32;
-        (ease((ms - delay) / fade), 1.0 - slid)
+    let phase = |a: f32, b: f32| {
+        let p = ((t - a) / (b - a)).clamp(0.0, 1.0);
+        p * p * (3.0 - 2.0 * p)
     };
+    let quick = phase(motion.get_quick_start(), motion.get_quick_end());
     (
-        alpha,
-        868.0 + (182.0 - 868.0) * p,
-        812.0 + (132.0 - 812.0) * p,
-        (1080.0 - 388.0) * (1.0 - p),
+        1.0 - phase(0.0, motion.get_widget_fade_end()),
+        868.0 + (182.0 - 868.0) * quick,
+        812.0 + (132.0 - 812.0) * quick,
+        (1080.0 - 388.0) * (1.0 - phase(motion.get_all_start(), 1.0)),
     )
 }
 
-fn assert_motion(ui: &MainWindow, ms: f32, open: bool, what: &str) {
-    let (alpha, quick_y, label_y, all_shift) = motion(ui, ms, open);
+fn assert_motion(ui: &MainWindow, t: f32, what: &str) {
+    let (alpha, quick_y, label_y, all_shift) = motion(ui, t);
     let got = ui.get_widget_alpha();
     assert!(
         (got - alpha).abs() < 0.02,
@@ -2499,9 +2444,11 @@ fn ink_span(columns: &[usize]) -> usize {
 fn motion_block_holds_the_proposal() {
     let app = start(1920, 1080, 6);
     let motion = app.ui.global::<Motion<'_>>();
-    assert_eq!(motion.get_slide(), 300);
-    assert_eq!(motion.get_fade(), 220);
-    assert_eq!(motion.get_fade_in_delay(), 40);
+    assert_eq!(motion.get_grid_total(), 380);
+    assert_eq!(motion.get_widget_fade_end(), 0.4);
+    assert_eq!(motion.get_quick_start(), 0.2);
+    assert_eq!(motion.get_quick_end(), 0.8);
+    assert_eq!(motion.get_all_start(), 0.4);
 }
 
 #[test]
@@ -2527,41 +2474,34 @@ fn home_shows_quick_access_over_its_six_apps() {
 }
 
 #[test]
-fn home_to_grid_slides_and_fades_per_the_guide() {
+fn home_to_grid_moves_in_three_parts() {
     let app = start(1920, 1080, 20);
     let ui = &app.ui;
-    // Plain card background between the track text and the buttons.
-    let home = app.render().luma(364.0, 600.0);
+    let home = app.render().luma(600.0, 500.0);
     app.open_grid_by_keys();
     let mut at = 0;
     let (mut early, mut late) = (0.0, 0.0);
-    for ms in [0u64, 20, 60, 120, 180, 240, 300] {
+    for ms in [0u64, 76, 152, 228, 304, 380] {
         advance(ms - at);
         at = ms;
-        assert_motion(ui, ms as f32, true, &format!("open {ms} ms"));
-        // All apps moves by the same fraction as Quick access.
-        let row = (868.0 - ui.get_quick_y()) / (868.0 - 182.0);
-        let all = 1.0 - ui.get_all_shift() / 692.0;
-        assert!((row - all).abs() < 0.001, "open {ms} ms: {row} {all}");
+        assert_motion(ui, ms as f32 / 380.0, &format!("open {ms} ms"));
         let frame = app.render();
         match ms {
-            60 => {
-                early = frame.luma(364.0, 600.0);
+            76 => early = frame.luma(600.0, 500.0),
+            152 => late = frame.luma(600.0, 500.0),
+            228 => {
                 for k in 1..6usize {
                     let x = 64.0 + 304.0 * k as f32 + 136.0;
                     assert_eq!(frame.rgb(x, ui.get_quick_y() + 27.0), fill(k), "row {k}");
                     assert_ne!(frame.rgb(x, 895.0), fill(k), "row {k} left behind");
                     assert_ne!(frame.rgb(x, 209.0), fill(k), "row {k} already there");
                 }
-            }
-            240 => {
-                late = frame.luma(364.0, 600.0);
                 assert_eq!(frame.rgb(200.0, ui.invoke_tile_y(0) + 27.0), fill(0));
             }
             _ => {}
         }
     }
-    println!("widget luma: home {home:.1}, 60 ms {early:.1}, 240 ms {late:.1}");
+    println!("widget luma: home {home:.1}, 76 ms {early:.1}, 152 ms {late:.1}");
     assert!((home - late).abs() >= 10.0, "the probe point shows no card");
     assert!(
         (home.min(late) + 2.0..=home.max(late) - 2.0).contains(&early),
@@ -2610,19 +2550,18 @@ fn the_focused_tile_keeps_its_shadow_into_the_grid() {
     tap(&app.window, Key::Menu);
     advance(400);
     press(&app.window, Key::DownArrow);
-    // Strength of the shadows 8u under the focused tile, wherever the row is.
-    let shade_under = || {
-        let y = ui.get_quick_y() + 176.0;
-        let (on, off) = (app.render(), app.render_without_shadows(true));
-        [1376.0, 1416.0, 1456.0].map(|x| 1.0 - on.luma(x, y) / off.luma(x, y))
-    };
-    let home = shade_under();
+    let home = app.render();
     tap(&app.window, Key::Return);
-    app.render();
     advance(1);
-    let first = shade_under();
-    for (a, b) in first.iter().zip(home) {
-        assert!(b > 0.1 && (a - b).abs() <= 0.05, "{first:?} was {home:?}");
+    let first = app.render();
+    for x in [1376.0, 1416.0, 1456.0] {
+        for y in 690..1080 {
+            let (a, b) = (first.rgb(x, y as f32), home.rgb(x, y as f32));
+            assert!(
+                a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 2),
+                "({x}, {y}) {a:?} was {b:?}"
+            );
+        }
     }
     let mut at = 1;
     for ms in [1, 76, 152, 228, 304] {
@@ -2647,26 +2586,20 @@ fn grid_to_home_runs_in_reverse() {
     let rest = app.render();
     app.open_grid_by_keys();
     settle();
-    // A frame at rest, or the fade would start from the value last read.
-    app.render();
     app.tap(Key::Escape);
     advance(1);
     assert!(ui.get_has_more_below(), "the pill left at once");
-    advance(4);
+    advance(29);
     let y = 1012.0 + ui.get_all_shift() + 12.0;
     assert_ne!(app.render().rgb(940.0, y), rest.rgb(940.0, y), "no pill");
-    let mut at = 5;
-    for ms in [20u64, 39, 60, 120, 180, 240, 300] {
+    let mut at = 30;
+    for ms in [76u64, 152, 228, 304, 380] {
         advance(ms - at);
         at = ms;
-        assert_motion(ui, ms as f32, false, &format!("close {ms} ms"));
-        if ms < 40 {
-            assert_eq!(ui.get_widget_alpha(), 0.0, "{ms} ms: no stagger");
-        }
-        if ms == 60 {
-            assert!(ui.get_widget_alpha() > 0.0);
+        assert_motion(ui, 1.0 - ms as f32 / 380.0, &format!("close {ms} ms"));
+        if ms == 152 {
             let frame = app.render();
-            let columns = label_ink(&frame, ui.get_quick_label_y() as usize + 2);
+            let columns = label_ink(&frame, 310);
             assert!(ink_span(&columns) >= 110, "{columns:?}");
             assert!(label_ink(&frame, 814).is_empty());
         }
@@ -2696,7 +2629,7 @@ fn run_on(app: &App, up: bool, what: &str) {
                 now.0
             );
             assert!(now.2 <= shift + 0.01, "{what} {step}: All apps went back");
-            assert!(now.1 <= alpha + 0.001, "{what} {step}: widgets went back");
+            assert!(now.1.abs() < 0.001, "{what} {step}: widgets {}", now.1);
         } else {
             assert!(
                 now.0 >= y - 0.01,
@@ -2704,7 +2637,11 @@ fn run_on(app: &App, up: bool, what: &str) {
                 now.0
             );
             assert!(now.1 >= alpha - 0.001, "{what} {step}: widgets went back");
-            assert!(now.2 >= shift - 0.01, "{what} {step}: All apps went back");
+            assert!(
+                (now.2 - 692.0).abs() <= 0.5,
+                "{what} {step}: All apps {}",
+                now.2
+            );
         }
         (y, alpha, shift) = now;
     }
@@ -2730,11 +2667,7 @@ fn interrupted_change_ends_in_place() {
 
     app.open_grid_by_keys();
     advance(114);
-    let held = ui.get_widget_alpha();
-    assert!(held > 0.0 && held < 1.0, "{held}");
     app.tap(Key::Escape);
-    advance(39);
-    assert_eq!(ui.get_widget_alpha(), held);
     run_on(&app, false, "Back while opening");
     assert_home_at(&app, 0, "Back while opening");
 
@@ -2748,11 +2681,8 @@ fn interrupted_change_ends_in_place() {
 
     app.open_grid_by_keys();
     settle();
-    app.render();
     app.tap(Key::Escape);
-    app.render();
     advance(114);
-    app.render();
     ui.invoke_side_menu_clicked(1);
     run_on(&app, true, "Apps while closing");
     assert!(ui.get_grid_view());
@@ -2913,30 +2843,28 @@ fn empty_slots_fade_and_grid_parts_rise() {
     let col = |f: &Frame| {
         (200..700)
             .step_by(20)
-            .map(|y| f.luma(960.0, y as f32))
+            .map(|y| f.luma(1000.0, y as f32))
             .collect::<Vec<_>>()
     };
     let home = col(&app.render());
-    // No side menu over the heading.
-    ui.invoke_side_menu_clicked(1);
-    app.render();
-    advance(25);
-    let f = app.render();
-    let mid = col(&f);
-    // All apps heading on its way up.
-    let top_now = 388.0 + ui.get_all_shift();
-    advance(205);
+    app.open_grid_by_keys();
+    advance(76);
+    let mid = col(&app.render());
+    advance(76);
     let gone = col(&app.render());
     let sum = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| (a - b).abs()).sum::<f32>();
     let r = sum(&mid, &gone) / sum(&home, &gone);
     assert!((r - 0.5).abs() < 0.2, "empty slots do not fade: {r}");
+    // All apps heading and pill at 228 ms
+    advance(76);
+    let f = app.render();
     let ink = |f: &Frame, x: std::ops::Range<usize>, y: f32| {
         (y as usize..y as usize + 30).any(|y| {
             x.clone()
                 .any(|x| f.rgb(x as f32, y as f32).iter().all(|&c| c >= 225))
         })
     };
-    let top = top_now;
+    let top = 388.0 + ui.get_all_shift();
     assert!(ink(&f, 64..150, top), "no All apps heading at {top}");
     assert!(!ink(&f, 64..150, 388.0), "heading already at its place");
     settle();
@@ -3072,17 +3000,15 @@ fn no_apps_message_is_centred() {
 fn widget_rest_shadow_fades_with_the_card() {
     let app = start(1920, 1080, 20);
     let ui = &app.ui;
-    // Just right of the card, above where the row is by 25 ms.
-    let (x, y) = (ui.get_card_x() + 588.0, ui.get_card_y() + 200.0);
+    // Just below the card, right of the closing side menu.
+    let (x, y) = (ui.get_card_x() + 500.0, ui.get_card_y() + 582.0);
     let darkening = || app.render_without_shadows(true).luma(x, y) - app.render().luma(x, y);
-    // No side menu over the probe.
-    ui.invoke_side_menu_clicked(1);
-    app.render();
+    app.open_grid_by_keys();
     advance(1);
     let full = darkening();
-    advance(24);
+    advance(75);
     let half = darkening();
-    advance(205);
+    advance(76);
     let gone = darkening();
     assert!(full >= 4.0, "no shadow as the change starts: {full}");
     assert!(
