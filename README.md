@@ -104,8 +104,8 @@ exports and the glyph SVGs, each SVG's viewBox being its button board. The files
 are checked with `sha256sum -c SHA256SUMS` run from that folder. Their focus
 shadows are `generate.py` masks.
 
-The popup chevrons use `assets/popup`, hand-written from the Penpot pointer
-paths, each SVG's viewBox being its 40x20 board, checked with
+The popup bubbles use `assets/popup`, written from the Penpot bubble paths,
+each viewBox being its 480x320 box plus 2 px for the stroke, checked with
 `sha256sum -c SHA256SUMS` from that folder.
 
 `SHOTS=<dir> cargo test --locked --test shots` writes PPM renders of the main

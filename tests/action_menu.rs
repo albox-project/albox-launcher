@@ -498,42 +498,68 @@ fn placement_first_last_column_and_bottom_row() {
             ui.get_action_menu_y() + 20.0 * u,
         );
         assert!(near(row0, ACTIVE_ROW, 1), "{row:?} {column}: {row0:?}");
-        // The chevron is centred on the card, between it and the popup.
-        let (chev_x, chev_y) = (x + 110.0, if above { y + 150.0 } else { y - 10.0 });
-        for (name, got, want) in [
-            ("chevron x", ui.get_action_chevron_x(), cx + chev_x * u),
-            ("chevron y", ui.get_action_chevron_y(), cy + chev_y * u),
-        ] {
-            assert!(
-                (got - want).abs() < 0.25,
-                "{row:?} {column} {name}: {got} {want}"
-            );
-        }
+        // The shadow of the drawn mask sits the same under the body both ways.
+        // The other direction's mask moves it 10u up or down.
+        ui.global::<Elevation<'_>>().set_live(false);
+        let flat = app.render();
+        ui.global::<Elevation<'_>>().set_live(true);
+        let sum = |f: &Frame| {
+            let c = f.rgb(cx + (x + 40.0) * u, cy + (y + 156.0) * u);
+            c.iter().map(|&v| f32::from(v)).sum::<f32>()
+        };
+        let shade = 1.0 - sum(&open) / sum(&flat);
+        assert!(
+            (0.25..0.45).contains(&shade),
+            "{row:?} {column}: shadow under the body {shade}"
+        );
+        // The bubble box: its arrow adds 10u on the card side.
+        let got = ui.get_action_bubble_y();
+        let want = cy + if above { y } else { y - 10.0 } * u;
+        assert!(
+            (got - want).abs() < 0.25,
+            "{row:?} {column} bubble y: {got} {want}"
+        );
         let at = |f: &Frame, x: f32, y: f32| f.rgb(cx + x * u, cy + y * u);
         let fill = |x: f32, y: f32| near(at(&open, x, y), FILL, 3);
+        let (arrow, far) = if above {
+            ([y + 153.0, y + 157.0], y - 3.0)
+        } else {
+            ([y - 3.0, y - 7.0], y + 153.0)
+        };
+        for ay in arrow {
+            assert!(
+                fill(x + 120.0, ay),
+                "{row:?} {column}: no arrow at {ay} {:?}",
+                at(&open, x + 120.0, ay)
+            );
+        }
         assert!(
-            fill(chev_x + 10.0, chev_y + if above { 7.0 } else { 3.0 }),
-            "{row:?} {column}: no chevron"
+            !fill(x + 120.0, far),
+            "{row:?} {column}: arrow on the far side {:?} closed {:?}",
+            at(&open, x + 120.0, far),
+            at(&closed, x + 120.0, far)
         );
-        // Inside this triangle, outside the mirrored one.
-        let tip = (chev_x + 5.0, chev_y + if above { 8.0 } else { 2.0 });
-        assert!(
-            fill(tip.0, tip.1),
-            "{row:?} {column}: chevron direction {:?} closed {:?}",
-            at(&open, tip.0, tip.1),
-            at(&closed, tip.0, tip.1)
-        );
-        let other = (chev_x + 10.0, if above { y - 7.0 } else { y + 153.0 });
-        assert!(
-            !fill(other.0, other.1),
-            "{row:?} {column}: chevron on both sides {:?} closed {:?}",
-            at(&open, other.0, other.1),
-            at(&closed, other.0, other.1)
-        );
-        // The popup is 150u tall.
+        // The corners are rounded.
+        assert!(!fill(x + 0.8, y + 0.8), "{row:?} {column}: square corner");
+        assert!(fill(x + 4.0, y + 4.0), "{row:?} {column}: corner");
+        // The body is 150u tall.
         assert!(fill(x + 40.0, y + 146.0), "{row:?} {column}: popup short");
-        assert!(!fill(x + 40.0, y + 152.0), "{row:?} {column}: popup tall");
-        // The owner copy is full size and bright in the first frame.
+        assert!(
+            !fill(x + 40.0, y + 152.0),
+            "{row:?} {column}: popup tall {:?} closed {:?}",
+            at(&open, x + 40.0, y + 152.0),
+            at(&closed, x + 40.0, y + 152.0)
+        );
+        if above {
+            // For the record: the bubble's shadow on the card's top edge.
+            let (ex, ey) = (ui.get_owner_x() + 136.0 * u, ui.get_owner_y() - 13.0 * u);
+            println!(
+                "card edge under the shadow: open {:?} closed {:?}",
+                open.rgb(ex, ey),
+                closed.rgb(ex, ey)
+            );
+        }
+        // The real card stays as it is under the menu.
         let edge = (ui.get_owner_x() - 22.0 * u, ui.get_owner_y() + 40.0 * u);
         assert!(
             near(open.rgb(edge.0, edge.1), closed.rgb(edge.0, edge.1), 2),
@@ -579,17 +605,13 @@ fn popup_rows_match_the_boards() {
 }
 
 #[test]
-fn scrim_dims_everything_but_the_owner() {
+fn nothing_is_dimmed_under_the_menu() {
     let app = start(1920, 1080, 20, "b", "b");
     app.open_grid();
     app.grid_to(Some(1), 1);
     let closed = app.render();
     app.hold();
     let open = app.render();
-    let dim = |c: [u8; 3]| {
-        let mix = |c: u8, s: f32| (f32::from(c) * 0.52 + s * 0.48) as u8;
-        [mix(c[0], 11.0), mix(c[1], 14.0), mix(c[2], 20.0)]
-    };
     // A Quick access card, its badges, the "All apps" heading and a corner.
     let (bx, by) = quick_card(0);
     for (x, y) in [
@@ -600,7 +622,7 @@ fn scrim_dims_everything_but_the_owner() {
         (1900.0, 1060.0),
     ] {
         assert!(
-            near(open.rgb(x, y), dim(closed.rgb(x, y)), 3),
+            near(open.rgb(x, y), closed.rgb(x, y), 2),
             "({x}, {y}): {:?} from {:?}",
             open.rgb(x, y),
             closed.rgb(x, y)
@@ -626,7 +648,7 @@ fn scrim_dims_everything_but_the_owner() {
 }
 
 #[test]
-fn the_owner_copy_keeps_its_badges_above_the_scrim() {
+fn the_owner_keeps_its_badges_while_the_menu_is_open() {
     let app = start(1920, 1080, 20, "h", "h");
     app.open_grid();
     app.grid_to(Some(1), 1);
@@ -725,7 +747,7 @@ fn badges_follow_state_and_the_card() {
 }
 
 #[test]
-fn the_popup_has_its_shadow_and_a_swallowing_scrim() {
+fn the_popup_has_its_shadow_and_a_click_elsewhere_does_nothing() {
     let app = start(1920, 1080, 8, "", "");
     let ui = &app.ui;
     app.open_grid();
@@ -739,7 +761,18 @@ fn the_popup_has_its_shadow_and_a_swallowing_scrim() {
         ui.get_action_menu_y() + 150.0 + 8.0,
     );
     assert_ne!(with.rgb(below.0, below.1), without.rgb(below.0, below.1));
-    // A click on a dimmed card does nothing.
+    // A click on another card does nothing: the menu stays with its owner.
+    let place = || {
+        (
+            ui.get_quick_focused(),
+            ui.get_action_menu_x(),
+            ui.get_action_menu_y(),
+            ui.get_owner_x(),
+            ui.get_owner_y(),
+        )
+    };
+    let before = place();
+    assert_eq!(before, (true, 80.0, 364.0, 64.0, 182.0));
     let position = slint::LogicalPosition::new(1000.0, 500.0);
     let button = slint::platform::PointerEventButton::Left;
     for event in [
@@ -751,6 +784,7 @@ fn the_popup_has_its_shadow_and_a_swallowing_scrim() {
     }
     assert!(ui.get_menu_open());
     assert_eq!(app.sent(), None);
+    assert_eq!(place(), before);
 }
 
 #[test]

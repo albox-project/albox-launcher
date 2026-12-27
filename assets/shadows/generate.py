@@ -86,13 +86,13 @@ def blur(grid, sigma):
     return [list(r) for r in zip(*cols)]
 
 
-def composite(width, height, body, radius, shadows):
+def composite(width, height, body, radius, shadows, shape=coverage):
     """Premultiplied (r, g, b, a) planes; `shadows` listed bottom first."""
     out = [[(0.0, 0.0, 0.0, 0.0)] * width for _ in range(height)]
     bx, by, bw, bh = body
     for dy, blur_px, colour, alpha in shadows:
-        shape = coverage(width, height, bx, by + offset_px(dy), bw, bh, radius)
-        soft = blur(shape, sigma_px(blur_px))
+        cover = shape(width, height, bx, by + offset_px(dy), bw, bh, radius)
+        soft = blur(cover, sigma_px(blur_px))
         for y in range(height):
             for x in range(width):
                 a = min(soft[y][x], 1.0) * alpha
@@ -144,9 +144,49 @@ def frame(body_w, body_h, shadows):
     return size, (left, top, bw, bh)
 
 
-def plain(body_w, body_h, radius, shadows):
+def plain(body_w, body_h, radius, shadows, shape=coverage):
     (w, h), body = frame(body_w, body_h, shadows)
-    return w, h, straight(composite(w, h, body, radius * PXU, shadows))
+    return w, h, straight(composite(w, h, body, radius * PXU, shadows, shape))
+
+
+def bubble_coverage(tip_up):
+    """`coverage` of a popup bubble: a body and a 20x10u arrow on one edge.
+
+    The path's corners are cubics; under the blur the circular rounded
+    rectangle looks the same.
+    """
+
+    def shape(width, height, bx, by, bw, bh, radius):
+        arrow = 10 * PXU
+        half = 10 * PXU
+        mid = bx + bw / 2
+        top = by + arrow if tip_up else by
+        bottom = top + bh - arrow
+        apex = by if tip_up else by + bh
+        base = top if tip_up else bottom
+        rows = []
+        for y in range(height):
+            row = [0.0] * width
+            for x in range(width):
+                hit = 0
+                for sy in range(SS):
+                    py = y + (sy + 0.5) / SS
+                    # 0 at the apex, 1 at the arrow's base.
+                    t = (py - apex) / (base - apex)
+                    for sx in range(SS):
+                        px = x + (sx + 0.5) / SS
+                        if 0 <= t <= 1 and abs(px - mid) <= half * t:
+                            hit += 1
+                        elif bx <= px <= bx + bw and top <= py <= bottom:
+                            dx = max(bx + radius - px, px - (bx + bw - radius), 0)
+                            dy = max(top + radius - py, py - (bottom - radius), 0)
+                            if dx * dx + dy * dy <= radius * radius:
+                                hit += 1
+                row[x] = hit / (SS * SS)
+            rows.append(row)
+        return rows
+
+    return shape
 
 
 def knockout(mask, body, radius):
@@ -246,8 +286,11 @@ def build():
         "drawer-edge.png": drawer_edge(),
         "control-sm-focus.png": plain(44, 44, 22, ICON_FOCUS),
         "control-md-focus.png": plain(52, 52, 26, ICON_FOCUS),
-        "action-menu.png": plain(240, 150, 10, [(20, 40, BLACK, 0.52)]),
     }
+    for tip, up in [("up", True), ("down", False)]:
+        out[f"action-menu-{tip}.png"] = plain(
+            240, 160, 10, [(20, 40, BLACK, 0.52)], bubble_coverage(up)
+        )
     worst = (0.0, "", (0, 0))
     for name, rest, focus in [
         ("widget-focus-extra.png", (576, 576, 18, WIDGET_REST), (592, 592, 18, WIDGET_FOCUS)),

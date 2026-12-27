@@ -166,13 +166,14 @@ export component MainWindow inherits Window {
     out property <length> owner-y: root.quick-focused ? root.quick-y : root.tile-y(root.focused-index);
     // The popup is centred on the focused card, 14u below or above it.
     out property <bool> action-menu-above: root.owner-y + (182 + 150) * root.u > root.canvas-y + (1080 - 44) * root.u;
-    out property <length> action-menu-x: root.owner-x + 16 * root.u;
+    out property <length> action-menu-x: max(root.canvas-x + 64 * root.u,
+        min(root.owner-x + 16 * root.u, root.canvas-x + (1856 - 240) * root.u));
     out property <length> action-menu-y: root.action-menu-above
         ? root.owner-y - 178 * root.u
         : root.owner-y + 182 * root.u;
-    out property <length> action-chevron-x: root.owner-x + 126 * root.u;
-    out property <length> action-chevron-y: root.action-menu-above
-        ? root.action-menu-y + 150 * root.u
+    // Top of the 240x160u bubble, whose 10u arrow points at the card.
+    out property <length> action-bubble-y: root.action-menu-above
+        ? root.action-menu-y
         : root.action-menu-y - 10 * root.u;
 
     function toggle-side-menu() {
@@ -605,32 +606,35 @@ export component MainWindow inherits Window {
         }
     }
 
-    // Action menu layers: scrim, a bright copy of the owner card, the popup.
-    if root.menu-open: Rectangle {
+    // Action menu layers: nothing is dimmed. The full-window TouchArea draws
+    // nothing and keeps a click elsewhere from reaching the cards.
+    if root.menu-open: TouchArea {
         x: 0px;
         y: 0px;
         width: root.width;
         height: root.height;
-        background: #0b0e147a;
-        TouchArea {
-            scroll-event(event) => { accept }
-        }
-    }
-    if root.menu-open: AppTile {
-        x: root.owner-x;
-        y: root.owner-y;
-        data: root.tiles[root.focused-index];
-        u: root.u;
-        grid-mix: 1;
-        focused: true;
+        scroll-event(event) => { accept }
     }
     if root.menu-open && Elevation.live: Image {
         x: root.action-menu-x - 30 * root.u;
-        y: root.action-menu-y - 20 * root.u;
+        y: root.action-bubble-y - 20 * root.u;
         width: 300 * root.u;
-        height: 210 * root.u;
-        source: @image-url("../assets/shadows/action-menu.png");
+        height: 220 * root.u;
+        source: root.action-menu-above
+            ? @image-url("../assets/shadows/action-menu-down.png")
+            : @image-url("../assets/shadows/action-menu-up.png");
         image-fit: fill;
+    }
+    // The bubble, 1u larger on each side for its stroke.
+    if root.menu-open: Image {
+        x: root.action-menu-x - 1 * root.u;
+        y: root.action-bubble-y - 1 * root.u;
+        width: 242 * root.u;
+        height: 162 * root.u;
+        image-fit: fill;
+        source: root.action-menu-above
+            ? @image-url("../assets/popup/bubble-tip-down.svg")
+            : @image-url("../assets/popup/bubble-tip-up.svg");
     }
     if root.menu-open: ActionMenu {
         x: root.action-menu-x;
@@ -640,16 +644,6 @@ export component MainWindow inherits Window {
         selected: root.menu-selected;
         item-hovered(index) => { root.menu-hovered(index); }
         item-clicked(index) => { root.menu-clicked(index); }
-    }
-    if root.menu-open: Image {
-        x: root.action-chevron-x;
-        y: root.action-chevron-y;
-        width: 20 * root.u;
-        height: 10 * root.u;
-        image-fit: fill;
-        source: root.action-menu-above
-            ? @image-url("../assets/popup/chevron-up.svg")
-            : @image-url("../assets/popup/chevron-down.svg");
     }
 
     if root.toast != "": Rectangle {

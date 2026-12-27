@@ -1,8 +1,8 @@
 import { Theme } from "../theme.slint";
 
-/// Press-and-hold action menu of an app card (Penpot 'Popup' boards): a 240x150u
-/// popup with 224x42u rows at x 8u, y 8/54/100u and a 3x26u amber bar on the
-/// selected row.
+/// Press-and-hold action menu of an app card: the rows of the 240x150u bubble
+/// body (Penpot 'Popup bubble' components), 224x42u at x 8u, y 8/54/100u, with a
+/// 3x26u amber bar on the selected row. The window draws the bubble.
 export component ActionMenu inherits Rectangle {
     in property <length> u;
     in property <[string]> items: [];
@@ -12,11 +12,6 @@ export component ActionMenu inherits Rectangle {
 
     width: 240 * root.u;
     height: 150 * root.u;
-    background: Theme.surface-elevated;
-    border-radius: 10 * root.u;
-    border-width: 1 * root.u;
-    border-color: Theme.hairline-18;
-
     for item[index] in root.items: Rectangle {
         x: 8 * root.u;
         y: (8 + 46 * index) * root.u;

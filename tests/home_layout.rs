@@ -776,7 +776,7 @@ fn drawn_area(mask: &str) -> f32 {
         "tile-rest" => ring(152.0, 93.0, 136.0, 77.0, 6.0),
         "drawer-row-focus" => 4.0 * 210.0 * 44.0,
         "scroll-pill" => 4.0 * 46.0 * 35.0,
-        "action-menu" => 4.0 * 150.0 * 105.0,
+        "action-menu-up" | "action-menu-down" => 4.0 * 150.0 * 110.0,
         _ => unreachable!("{mask}"),
     }
 }
@@ -867,7 +867,7 @@ fn live_shadow_pixels_stay_under_the_cap() {
         &["tile-grid-focus", "tile-grid-focus", "scroll-pill"],
     );
 
-    // The menu on All apps 0: the card, its bright copy and the popup.
+    // The menu on All apps 0: the card and the popup.
     app.tap(Key::LeftArrow);
     app.tap(Key::DownArrow);
     rest();
@@ -875,10 +875,7 @@ fn live_shadow_pixels_stay_under_the_cap() {
     advance(controller::HOLD_MS + 1);
     release(&app.window, Key::Return);
     assert_eq!(app.menu_rows(), 3);
-    measure(
-        "action_menu_open",
-        &["tile-grid-focus", "tile-grid-focus", "action-menu"],
-    );
+    measure("action_menu_open", &["tile-grid-focus", "action-menu-up"]);
 }
 
 /// Alpha plane of a committed mask.
@@ -915,7 +912,8 @@ fn shadow_masks_match_their_spec() {
         ("status-rest.png", (129, 51), (64, 23), 0.34),
         ("drawer-row-focus.png", (210, 44), (105, 20), 0.36),
         ("tile-rest.png", (152, 93), (76, 44), 0.24),
-        ("action-menu.png", (150, 105), (75, 47), 0.52),
+        ("action-menu-up.png", (150, 110), (75, 52), 0.52),
+        ("action-menu-down.png", (150, 110), (75, 47), 0.52),
     ];
     for (name, size, (x, y), expected) in deep {
         let (w, h, alpha) = mask(name);
@@ -927,6 +925,17 @@ fn shadow_masks_match_their_spec() {
             expected * 255.0
         );
         assert!((got - expected * 255.0).abs() <= 3.0, "{name}: {got}");
+    }
+
+    // The bubble's arrow is in its shadow, on its own side.
+    for (name, y) in [("action-menu-up.png", 17), ("action-menu-down.png", 92)] {
+        let (w, _, alpha) = mask(name);
+        let (arrow, beside) = (alpha[y * w + 75], alpha[y * w + 40]);
+        println!("{name}: arrow alpha {arrow}, beside it {beside}");
+        assert!(
+            arrow >= beside.saturating_add(8),
+            "{name}: {arrow} {beside}"
+        );
     }
 
     // The media card masks are empty under the card and start right outside it.
@@ -1431,7 +1440,10 @@ fn context_menu_actions_and_bounds() {
         let changed: Vec<(usize, usize)> = (0..with.width * with.height)
             .filter(|&i| {
                 let (a, b) = (with.pixels[i], without.pixels[i]);
-                a.red.abs_diff(b.red) > 40
+                // Any change at all: the bounds are of the menu and its shadow.
+                a.red.abs_diff(b.red) > 2
+                    || a.green.abs_diff(b.green) > 2
+                    || a.blue.abs_diff(b.blue) > 2
             })
             .map(|i| (i % with.width, i / with.width))
             .collect();
