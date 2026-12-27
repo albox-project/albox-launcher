@@ -1,0 +1,226 @@
+import { Theme, Elevation } from "../theme.slint";
+import { ShadowRing } from "shadow.slint";
+import { RoundButton } from "round_button.slint";
+
+/// Quiet translucent frame for unconfigured widget slots (non-focusable).
+export component EmptyWidgetSlot inherits Rectangle {
+    in property <length> u;
+    border-radius: 18 * root.u;
+    background: #1419222e;
+    border-width: 1 * root.u;
+    border-color: Theme.hairline-quiet;
+}
+
+/// Populated background-audio widget (Slot 1 on Home).
+/// Level 1 shows the 4u Amber Signal border and the focus shadow; the card never
+/// scales. Level 2 (`control` 0..2) keeps that border and highlights one playback
+/// button.
+export component MediaWidget inherits Rectangle {
+    in property <length> u;
+    in property <bool> focused: false;
+    in property <int> control: -1;
+    in property <string> source-app: "Spotify";
+    in property <string> track-title: "Midnight Horizon";
+    in property <string> track-artist: "Klangwerk";
+
+    out property <float> focus-t: root.focused ? 1 : 0;
+    animate focus-t { duration: 200ms; easing: ease-out; }
+
+    // Border width in u: rest at focus-t 0, focused at 1.
+    pure function mix(rest: float, focused: float) -> length {
+        (rest + (focused - rest) * root.focus-t) * root.u
+    }
+    property <bool> level2: root.focused && root.control >= 0;
+    pure function sc(v: float) -> length { v * root.u }
+    // Premultiplied mix: the drawn pixel moves linearly from a (t = 0) to b (t = 1).
+    // (color.mix weights by alpha: a 14 % -> 92 % border would be half amber after one frame.)
+    pure function blend(a: color, b: color, t: float) -> color {
+        rgba(
+            (a.red * a.alpha + (b.red * b.alpha - a.red * a.alpha) * t) / (a.alpha + (b.alpha - a.alpha) * t),
+            (a.green * a.alpha + (b.green * b.alpha - a.green * a.alpha) * t) / (a.alpha + (b.alpha - a.alpha) * t),
+            (a.blue * a.alpha + (b.blue * b.alpha - a.blue * a.alpha) * t) / (a.alpha + (b.alpha - a.alpha) * t),
+            (a.alpha + (b.alpha - a.alpha) * t) / 255)
+    }
+
+    ShadowRing {
+        visible: root.focus-t > 0 && Elevation.live;
+        alpha: root.focus-t;
+        source: @image-url("../../assets/shadows/widget-focus-extra.png");
+        mask-width: 324;
+        mask-height: 324;
+        body-x: 18;
+        body-y: 13;
+        body-width: 288;
+        body-height: 288;
+        inset: 9;
+        target-x: -36 * root.u;
+        target-y: -26 * root.u;
+        target-width: 648 * root.u;
+        target-height: 648 * root.u;
+    }
+
+    card := Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        border-radius: root.sc(18);
+        background: #141922;
+        border-width: root.mix(1, 4);
+        border-color: root.blend(Theme.hairline-14, #f5a524eb, root.focus-t);
+
+        // Equalizer, the Penpot "Equalizer / Frame 1" icon.
+        Image {
+            x: root.sc(44);
+            y: root.sc(38);
+            width: root.sc(18);
+            height: root.sc(16);
+            source: @image-url("../../assets/equalizer/frame-1.svg");
+            colorize: Theme.accent;
+        }
+        Text {
+            x: root.sc(72);
+            y: root.sc(36);
+            width: root.sc(120);
+            height: root.sc(20);
+            text: "Playing";
+            color: Theme.text;
+            font-size: root.sc(16);
+            font-weight: 500;
+            vertical-alignment: top;
+        }
+        Text {
+            x: root.sc(280);
+            y: root.sc(36);
+            width: root.sc(252);
+            height: root.sc(20);
+            text: root.source-app;
+            color: Theme.text-dim;
+            font-size: root.sc(15);
+            font-weight: 500;
+            horizontal-alignment: right;
+            vertical-alignment: top;
+        }
+
+        // Artwork and disc.
+        Rectangle {
+            x: root.sc(44);
+            y: root.sc(74);
+            width: root.sc(488);
+            height: root.sc(280);
+            border-radius: root.sc(12);
+            background: #1e2532;
+            border-width: 1 * root.u;
+            border-color: Theme.hairline-14;
+        }
+        Rectangle {
+            x: root.sc(218);
+            y: root.sc(144);
+            width: root.sc(140);
+            height: root.sc(140);
+            border-radius: root.sc(70);
+            background: #0b0e146b;
+            border-width: 1 * root.u;
+            border-color: #f4f6fa6b;
+        }
+        Rectangle {
+            x: root.sc(244);
+            y: root.sc(170);
+            width: root.sc(88);
+            height: root.sc(88);
+            border-radius: root.sc(44);
+            border-width: 1 * root.u;
+            border-color: Theme.hairline-14;
+        }
+        Rectangle {
+            x: root.sc(269);
+            y: root.sc(195);
+            width: root.sc(38);
+            height: root.sc(38);
+            border-radius: root.sc(19);
+            background: #f5a524f0;
+        }
+        Rectangle {
+            x: root.sc(283);
+            y: root.sc(209);
+            width: root.sc(10);
+            height: root.sc(10);
+            border-radius: root.sc(5);
+            background: #141922;
+        }
+
+        Text {
+            x: root.sc(44);
+            y: root.sc(378);
+            width: root.sc(488);
+            height: root.sc(34);
+            text: root.track-title;
+            color: Theme.text;
+            font-size: root.sc(25);
+            font-weight: 600;
+            overflow: elide;
+            vertical-alignment: top;
+        }
+        Text {
+            x: root.sc(44);
+            y: root.sc(415);
+            width: root.sc(488);
+            height: root.sc(24);
+            text: root.track-artist;
+            color: Theme.text-dim;
+            font-size: root.sc(17);
+            font-weight: 400;
+            overflow: elide;
+            vertical-alignment: top;
+        }
+
+        previous := RoundButton {
+            x: root.sc(178);
+            y: root.sc(476);
+            width: root.sc(44);
+            height: root.sc(44);
+            focused: root.level2 && root.control == 0;
+            rest-circle: @image-url("../../assets/buttons/sm-rest.png");
+            focus-circle: @image-url("../../assets/buttons/sm-focus.png");
+            rest-icon: @image-url("../../assets/buttons/previous-rest-icon.svg");
+            focus-icon: @image-url("../../assets/buttons/previous-focus-icon.svg");
+            focus-shadow: @image-url("../../assets/shadows/control-sm-focus.png");
+            shadow-x: root.sc(-18);
+            shadow-y: root.sc(-16);
+            shadow-width: root.sc(80);
+            shadow-height: root.sc(84);
+        }
+        pause := RoundButton {
+            x: root.sc(262);
+            y: root.sc(472);
+            width: root.sc(52);
+            height: root.sc(52);
+            focused: root.level2 && root.control == 1;
+            rest-circle: @image-url("../../assets/buttons/md-rest.png");
+            focus-circle: @image-url("../../assets/buttons/md-focus.png");
+            rest-icon: @image-url("../../assets/buttons/pause-rest-icon.svg");
+            focus-icon: @image-url("../../assets/buttons/pause-focus-icon.svg");
+            focus-shadow: @image-url("../../assets/shadows/control-md-focus.png");
+            shadow-x: root.sc(-18);
+            shadow-y: root.sc(-16);
+            shadow-width: root.sc(88);
+            shadow-height: root.sc(92);
+        }
+        next := RoundButton {
+            x: root.sc(354);
+            y: root.sc(476);
+            width: root.sc(44);
+            height: root.sc(44);
+            focused: root.level2 && root.control == 2;
+            rest-circle: @image-url("../../assets/buttons/sm-rest.png");
+            focus-circle: @image-url("../../assets/buttons/sm-focus.png");
+            rest-icon: @image-url("../../assets/buttons/next-rest-icon.svg");
+            focus-icon: @image-url("../../assets/buttons/next-focus-icon.svg");
+            focus-shadow: @image-url("../../assets/shadows/control-sm-focus.png");
+            shadow-x: root.sc(-18);
+            shadow-y: root.sc(-16);
+            shadow-width: root.sc(80);
+            shadow-height: root.sc(84);
+        }
+    }
+}

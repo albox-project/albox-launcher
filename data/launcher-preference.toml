@@ -1,0 +1,62 @@
+["apps.favorites"]
+type = "string"
+default = ""
+persistence = "persistent"
+read = "private"
+read_access = ["com.albox.app.launcher"]
+write = ["com.albox.app.launcher"]
+allowed = { pattern = '^[A-Za-z0-9._,-]*$' }
+
+# Defaults ship once: the registry keeps a stored value; a later default change
+# needs a raised `version` and `breaking_change = true`. All flags false shows
+# favourites and recent; an order that is not the three names once each uses
+# favorites,recent,frequent.
+["quick_access.show_favorites"]
+type = "bool"
+default = true
+persistence = "persistent"
+read = "private"
+read_access = ["com.albox.app.launcher"]
+write = []
+
+["quick_access.show_recent"]
+type = "bool"
+default = true
+persistence = "persistent"
+read = "private"
+read_access = ["com.albox.app.launcher"]
+write = []
+
+["quick_access.show_frequent"]
+type = "bool"
+default = false
+persistence = "persistent"
+read = "private"
+read_access = ["com.albox.app.launcher"]
+write = []
+
+["quick_access.order"]
+type = "string"
+default = "favorites,recent,frequent"
+persistence = "persistent"
+read = "private"
+read_access = ["com.albox.app.launcher"]
+write = []
+
+["apps.recent"]
+type = "string"
+default = ""
+persistence = "persistent"
+read = "private"
+read_access = ["com.albox.app.launcher"]
+write = ["com.albox.app.launcher"]
+allowed = { pattern = '^[A-Za-z0-9._,-]*$' }
+
+["apps.frequent"]
+type = "string"
+default = ""
+persistence = "persistent"
+read = "private"
+read_access = ["com.albox.app.launcher"]
+write = ["com.albox.app.launcher"]
+allowed = { pattern = '^[A-Za-z0-9._,=-]*$' }

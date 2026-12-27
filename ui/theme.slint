@@ -11,10 +11,44 @@ export global Dir {
     out property <ImageHorizontalAlignment> image-start: rtl ? ImageHorizontalAlignment.right : ImageHorizontalAlignment.left;
 }
 
+/// Albox 4K dark-theme design tokens (3-tier Penpot spec).
 export global Theme {
-    out property <color> bg: #0E1014;
-    out property <color> surface: #1C1F26;
-    out property <color> text: #F2F3F5;
-    out property <color> text-dim: #A4A9B4;
-    out property <color> accent: #F5A524;
+    out property <color> bg: #0b0e14;
+    out property <color> surface: #141922;
+    out property <color> surface-elevated: #1e2532;
+    out property <color> divider: #2a3342;
+    out property <color> text: #f4f6fa;
+    out property <color> text-dim: #9aa4b2;
+    out property <color> accent: #f5a524;
+    out property <color> on-accent: #0b0e14;
+    out property <color> hairline: #f4f6fa29;
+    out property <color> hairline-focus: #f4f6fa4d;
+    out property <color> hairline-quiet: #f4f6fa1a;
+    out property <color> hairline-14: #f4f6fa24;
+    out property <color> hairline-18: #f4f6fa2e;
+    out property <color> hairline-22: #f4f6fa38;
+    out property <color> hairline-40: #f4f6fa66;
+}
+
+/// Test-only switches for the shadows; production never changes them.
+export global Elevation {
+    // Shadows drawn every frame.
+    in-out property <bool> live: true;
+    // Rest shadows kept in the cached backdrop.
+    in-out property <bool> still: true;
+}
+
+/// Home <-> grid change. One linear clock (0 Home, 1 grid) runs for grid-total;
+/// each part moves inside its window of that clock, eased with smoothstep, so the
+/// way back is the same curve backwards. No design gives these: tune them here
+/// (a rebuild per change; the properties stay `out`).
+export global Motion {
+    out property <duration> grid-total: 480ms;
+    // The widget row fades out over [0, widget-fade-end] (in again on the way back).
+    out property <float> widget-fade-end: 0.4;
+    // The Quick access row and its label rise over [quick-start, quick-end].
+    out property <float> quick-start: 0.2;
+    out property <float> quick-end: 0.8;
+    // All apps rises over [all-start, 1].
+    out property <float> all-start: 0.4;
 }

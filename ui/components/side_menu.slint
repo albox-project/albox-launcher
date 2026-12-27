@@ -1,0 +1,98 @@
+import { Theme, Elevation } from "../theme.slint";
+
+/// Unified 480u-wide navigation drawer matching the Settings sidebar.
+export component SideMenu inherits Rectangle {
+    in property <length> u;
+    in property <bool> interactive: false;
+    in property <int> selected: 0;
+    callback item-clicked(int);
+
+    background: #141922f5;
+
+    TouchArea {
+        enabled: root.interactive;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down || event.kind == PointerEventKind.move { }
+        }
+        scroll-event(event) => { accept }
+    }
+
+    // Right divider, and the edge shadow beyond the drawer.
+    Rectangle {
+        x: 479 * root.u;
+        y: 0px;
+        width: 1 * root.u;
+        height: parent.height;
+        background: Theme.divider;
+    }
+    Image {
+        visible: Elevation.live;
+        x: 480 * root.u;
+        y: 0px;
+        width: 66 * root.u;
+        height: parent.height;
+        source: @image-url("../../assets/shadows/drawer-edge.png");
+        image-fit: fill;
+    }
+
+    Text {
+        x: 64 * root.u;
+        y: 64 * root.u;
+        text: "Menu";
+        color: Theme.text;
+        font-size: 32 * root.u;
+        font-weight: 700;
+    }
+
+    Rectangle {
+        x: 64 * root.u;
+        y: 124 * root.u;
+        width: 352 * root.u;
+        height: 1 * root.u;
+        background: Theme.divider;
+    }
+
+    Image {
+        visible: Elevation.live;
+        x: 30 * root.u;
+        y: (138 + root.selected * 62) * root.u;
+        width: 420 * root.u;
+        height: 88 * root.u;
+        source: @image-url("../../assets/shadows/drawer-row-focus.png");
+        image-fit: fill;
+    }
+
+    for k in 4: Rectangle {
+        x: 48 * root.u;
+        y: (152 + k * 62) * root.u;
+        width: 384 * root.u;
+        height: 52 * root.u;
+        border-radius: 8 * root.u;
+        background: k == root.selected ? Theme.surface-elevated : #00000000;
+        border-width: k == root.selected ? 1.5 * root.u : 0;
+        border-color: k == root.selected ? #f5a524d9 : #00000000;
+
+        if k == root.selected: Rectangle {
+            x: 10 * root.u;
+            y: 13 * root.u;
+            width: 4 * root.u;
+            height: 26 * root.u;
+            border-radius: 2 * root.u;
+            background: Theme.accent;
+        }
+
+        Text {
+            x: 28 * root.u;
+            height: parent.height;
+            text: k == 0 ? "Home" : k == 1 ? "Apps" : k == 2 ? "Widgets" : "Settings";
+            color: k == root.selected ? Theme.text : Theme.text-dim;
+            font-size: 20 * root.u;
+            font-weight: k == root.selected ? 600 : 500;
+            vertical-alignment: center;
+        }
+
+        TouchArea {
+            clicked => { root.item-clicked(k); }
+        }
+    }
+}

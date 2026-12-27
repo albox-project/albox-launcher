@@ -1,11 +1,18 @@
-#[cfg(not(any(feature = "renderer-software", feature = "renderer-femtovg")))]
-compile_error!("Enable either renderer-software or renderer-femtovg");
+#[cfg(not(any(
+    feature = "renderer-software",
+    feature = "renderer-femtovg",
+    feature = "renderer-skia-opengl"
+)))]
+compile_error!("Enable renderer-skia-opengl, renderer-femtovg or renderer-software");
 
 slint::include_modules!();
 
+pub mod controller;
+pub mod debug;
 pub mod dispatcher;
-pub mod glow;
 pub mod model;
+pub mod navigation;
+pub mod quick_access;
 
 pub fn tile_view(tile: &model::Tile) -> TileView {
     let digits = tile.color.trim_start_matches('#');
@@ -26,5 +33,7 @@ pub fn tile_view(tile: &model::Tile) -> TileView {
         color,
         image,
         has_icon_image,
+        running: false,
+        favorite: false,
     }
 }

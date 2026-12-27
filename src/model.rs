@@ -45,8 +45,10 @@ pub fn valid_id(id: &str) -> bool {
         && !id.contains("..")
 }
 
-pub const TILE_PALETTE: [&str; 7] = [
-    "#7fbbe8", "#e88f7f", "#c07dd6", "#e96464", "#969696", "#9fe87f", "#e1e87f",
+/// Cinema-grade Albox 4K dark-surface tile fills paired with `#F4F6FA` ink.
+pub const TILE_PALETTE: [&str; 10] = [
+    "#2e6da4", "#b8533e", "#6f4a9e", "#a63a48", "#454e5e", "#266f6b", "#a87b28", "#3c5e8a",
+    "#8f4d5d", "#3b7a5e",
 ];
 
 /// Only dispatcher-supplied entries become installed-app tiles. Never resolve icon paths.
@@ -93,42 +95,11 @@ pub enum Direction {
     Down,
 }
 
-/// Grid index below the tile at `index`, in the grid or in the home apps row, or
-/// `None` when the five-column grid has no row below it. A partial last row
-/// clamps to its end.
-pub fn grid_down_target(index: usize, count: usize) -> Option<usize> {
-    if count == 0 {
-        return None;
-    }
-    let index = index.min(count - 1);
-    if (index / 5 + 1) * 5 >= count {
-        return None;
-    }
-    Some((index + 5).min(count - 1))
-}
+pub use crate::navigation::grid_down_target;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn grid_down_target_needs_a_row_below() {
-        assert_eq!(grid_down_target(1, 5), None);
-        assert_eq!(grid_down_target(1, 3), None);
-        assert_eq!(grid_down_target(1, 6), Some(5));
-        assert_eq!(grid_down_target(1, 7), Some(6));
-        assert_eq!(grid_down_target(7, 12), Some(11));
-        assert_eq!(grid_down_target(11, 12), None);
-        assert_eq!(grid_down_target(0, 0), None);
-        for index in 1..5 {
-            assert_eq!(grid_down_target(index, 6), Some(5));
-        }
-        assert_eq!(grid_down_target(5, 6), None);
-        assert_eq!(grid_down_target(1, 8), Some(6));
-        assert_eq!(grid_down_target(3, 8), Some(7));
-        assert_eq!(grid_down_target(4, 8), Some(7));
-        assert_eq!(grid_down_target(6, 8), None);
-        assert_eq!(grid_down_target(4, 10), Some(9));
-    }
     #[test]
     fn catalog_is_sorted_deduplicated_and_excludes_launcher() {
         let tiles = catalog_tiles(&serde_json::json!([

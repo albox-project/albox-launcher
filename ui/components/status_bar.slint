@@ -1,0 +1,96 @@
+import { Theme } from "../theme.slint";
+
+/// Top-right smoked-slate status pill: connectivity icons, divider, date, time.
+/// `need-width` is the width the text needs; the owner sizes the pill from it.
+export component StatusBar inherits Rectangle {
+    in property <length> u;
+    in property <string> clock-text: "9:41";
+    in property <string> date-text: "Sat 26 Dec";
+    in property <bool> show-bluetooth: true;
+    in property <bool> show-wifi: true;
+    in property <bool> show-ethernet: false;
+    in property <length> date-x;
+    in property <length> divider-x;
+    in property <length> gap;
+    in property <length> right-padding;
+
+    out property <length> date-width: date.width;
+    out property <length> time-x: time.x;
+    out property <length> time-width: time.width;
+    // "20:00" is the widest H:MM, so a minute tick never resizes the pill.
+    out property <length> time-slot: max(time.width, time-ref.width);
+    out property <length> need-width: root.date-x + root.date-width + root.gap + root.time-slot + root.right-padding;
+
+    property <bool> show-icons: root.show-bluetooth || root.show-wifi || root.show-ethernet;
+
+    border-radius: 28 * root.u;
+    background: #141922d6;
+    border-width: 1 * root.u;
+    border-color: Theme.hairline-18;
+
+    if root.show-bluetooth: Image {
+        x: 24 * root.u;
+        y: 15 * root.u;
+        width: 26 * root.u;
+        height: 26 * root.u;
+        source: @image-url("../../assets/icons/bluetooth.svg");
+        colorize: Theme.text;
+    }
+
+    if root.show-wifi: Image {
+        x: (root.show-bluetooth ? 66 : 24) * root.u;
+        y: 15 * root.u;
+        width: 26 * root.u;
+        height: 26 * root.u;
+        source: @image-url("../../assets/icons/wifi.svg");
+        colorize: Theme.text;
+    }
+
+    if root.show-ethernet: Image {
+        x: (24 + (root.show-bluetooth ? 42 : 0) + (root.show-wifi ? 42 : 0)) * root.u;
+        y: 15 * root.u;
+        width: 26 * root.u;
+        height: 26 * root.u;
+        source: @image-url("../../assets/icons/ethernet.svg");
+        colorize: Theme.text;
+    }
+
+    if root.show-icons: Rectangle {
+        x: root.divider-x;
+        y: 15 * root.u;
+        width: 1 * root.u;
+        height: 26 * root.u;
+        background: Theme.hairline-focus;
+    }
+
+    date := Text {
+        x: root.date-x;
+        y: 15 * root.u;
+        height: 26 * root.u;
+        wrap: no-wrap;
+        text: root.date-text;
+        color: #f4f6faf0;
+        font-size: 21 * root.u;
+        font-weight: 500;
+        vertical-alignment: center;
+    }
+
+    time := Text {
+        x: root.width - root.right-padding - self.width;
+        y: 15 * root.u;
+        height: 26 * root.u;
+        wrap: no-wrap;
+        text: root.clock-text;
+        color: Theme.text;
+        font-size: 21 * root.u;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+
+    time-ref := Text {
+        visible: false;
+        text: "20:00";
+        font-size: time.font-size;
+        font-weight: time.font-weight;
+    }
+}

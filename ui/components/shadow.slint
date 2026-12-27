@@ -1,0 +1,189 @@
+/// A shadow mask drawn as four strips around its body, so that the covered
+/// interior is not painted. Seams are whole source pixels and are snapped to
+/// whole physical pixels, so neighbouring strips share their edges.
+export component ShadowRing inherits Rectangle {
+    x: 0px;
+    y: 0px;
+    width: 0px;
+    height: 0px;
+
+    in property <image> source;
+    // The mask and its body rectangle, in source pixels.
+    in property <int> mask-width;
+    in property <int> mask-height;
+    in property <int> body-x;
+    in property <int> body-y;
+    in property <int> body-width;
+    in property <int> body-height;
+    // How far the strips reach into the body: its corner radius.
+    in property <int> inset;
+    // The whole mask, in the parent's coordinates.
+    in property <length> target-x;
+    in property <length> target-y;
+    in property <length> target-width;
+    in property <length> target-height;
+    in property <float> alpha: 1;
+
+    property <int> c1: root.body-x + root.inset;
+    property <int> c2: root.body-x + root.body-width - root.inset;
+    property <int> r1: root.body-y + root.inset;
+    property <int> r2: root.body-y + root.body-height - root.inset;
+
+    pure function snap-x(v: length) -> length {
+        round((self.absolute-position.x + v) / 1phx) * 1phx - self.absolute-position.x
+    }
+    pure function snap-y(v: length) -> length {
+        round((self.absolute-position.y + v) / 1phx) * 1phx - self.absolute-position.y
+    }
+
+    property <length> x0: root.snap-x(root.target-x);
+    property <length> x1: root.snap-x(root.target-x + root.target-width * (root.c1 / root.mask-width));
+    property <length> x2: root.snap-x(root.target-x + root.target-width * (root.c2 / root.mask-width));
+    property <length> x3: root.snap-x(root.target-x + root.target-width);
+    property <length> y0: root.snap-y(root.target-y);
+    property <length> y1: root.snap-y(root.target-y + root.target-height * (root.r1 / root.mask-height));
+    property <length> y2: root.snap-y(root.target-y + root.target-height * (root.r2 / root.mask-height));
+    property <length> y3: root.snap-y(root.target-y + root.target-height);
+
+    // Top
+    Image {
+        source: root.source;
+        image-fit: fill;
+        opacity: root.alpha;
+        source-clip-x: 0;
+        source-clip-y: 0;
+        source-clip-width: root.mask-width;
+        source-clip-height: root.r1;
+        x: root.x0;
+        y: root.y0;
+        width: root.x3 - root.x0;
+        height: root.y1 - root.y0;
+    }
+    // Bottom
+    Image {
+        source: root.source;
+        image-fit: fill;
+        opacity: root.alpha;
+        source-clip-x: 0;
+        source-clip-y: root.r2;
+        source-clip-width: root.mask-width;
+        source-clip-height: root.mask-height - root.r2;
+        x: root.x0;
+        y: root.y2;
+        width: root.x3 - root.x0;
+        height: root.y3 - root.y2;
+    }
+    // Left
+    Image {
+        source: root.source;
+        image-fit: fill;
+        opacity: root.alpha;
+        source-clip-x: 0;
+        source-clip-y: root.r1;
+        source-clip-width: root.c1;
+        source-clip-height: root.r2 - root.r1;
+        x: root.x0;
+        y: root.y1;
+        width: root.x1 - root.x0;
+        height: root.y2 - root.y1;
+    }
+    // Right
+    Image {
+        source: root.source;
+        image-fit: fill;
+        opacity: root.alpha;
+        source-clip-x: root.c2;
+        source-clip-y: root.r1;
+        source-clip-width: root.mask-width - root.c2;
+        source-clip-height: root.r2 - root.r1;
+        x: root.x2;
+        y: root.y1;
+        width: root.x3 - root.x2;
+        height: root.y2 - root.y1;
+    }
+}
+
+/// Rest shadow of an app tile whose rest rect (272x154u) has its top left
+/// at (tile-x, tile-y) in the parent's coordinates.
+export component TileRestShadow inherits ShadowRing {
+    in property <length> u;
+    in property <length> tile-x;
+    in property <length> tile-y;
+    source: @image-url("../../assets/shadows/tile-rest.png");
+    mask-width: 152;
+    mask-height: 93;
+    body-x: 8;
+    body-y: 6;
+    body-width: 136;
+    body-height: 77;
+    inset: 6;
+    target-x: root.tile-x - 16 * root.u;
+    target-y: root.tile-y - 12 * root.u;
+    target-width: 304 * root.u;
+    target-height: 186 * root.u;
+}
+
+/// Rest shadow of the status pill for any width: two ends and a stretched
+/// one-column middle. Placed in the parent's coordinates from the pill rect.
+export component StatusShadow inherits Rectangle {
+    x: 0px;
+    y: 0px;
+    width: 0px;
+    height: 0px;
+
+    in property <length> u;
+    in property <length> pill-x;
+    in property <length> pill-y;
+    in property <length> pill-width;
+
+    pure function snap-x(v: length) -> length {
+        round((self.absolute-position.x + v) / 1phx) * 1phx - self.absolute-position.x
+    }
+    pure function snap-y(v: length) -> length {
+        round((self.absolute-position.y + v) / 1phx) * 1phx - self.absolute-position.y
+    }
+
+    property <length> x0: root.snap-x(root.pill-x - 22 * root.u);
+    property <length> x1: root.snap-x(root.pill-x + 28 * root.u);
+    property <length> x2: root.snap-x(root.pill-x + root.pill-width - 28 * root.u);
+    property <length> x3: root.snap-x(root.pill-x + root.pill-width + 22 * root.u);
+    property <length> y0: root.snap-y(root.pill-y - 18 * root.u);
+    property <length> y1: root.snap-y(root.pill-y + 84 * root.u);
+
+    Image {
+        source: @image-url("../../assets/shadows/status-rest.png");
+        image-fit: fill;
+        source-clip-x: 0;
+        source-clip-y: 0;
+        source-clip-width: 25;
+        source-clip-height: 51;
+        x: root.x0;
+        y: root.y0;
+        width: root.x1 - root.x0;
+        height: root.y1 - root.y0;
+    }
+    Image {
+        source: @image-url("../../assets/shadows/status-rest.png");
+        image-fit: fill;
+        source-clip-x: 64;
+        source-clip-y: 0;
+        source-clip-width: 1;
+        source-clip-height: 51;
+        x: root.x1;
+        y: root.y0;
+        width: root.x2 - root.x1;
+        height: root.y1 - root.y0;
+    }
+    Image {
+        source: @image-url("../../assets/shadows/status-rest.png");
+        image-fit: fill;
+        source-clip-x: 104;
+        source-clip-y: 0;
+        source-clip-width: 25;
+        source-clip-height: 51;
+        x: root.x2;
+        y: root.y0;
+        width: root.x3 - root.x2;
+        height: root.y1 - root.y0;
+    }
+}

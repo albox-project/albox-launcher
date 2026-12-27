@@ -1,0 +1,19 @@
+import { Theme } from "../theme.slint";
+
+// The message pill.
+export component Toast inherits Rectangle {
+    in property <length> u;
+    in property <string> text;
+    background: Theme.surface;
+    border-radius: 12 * root.u;
+    border-width: 1 * root.u;
+    border-color: Theme.divider;
+    Text {
+        x: 20 * root.u;
+        height: parent.height;
+        text: root.text;
+        color: Theme.accent;
+        font-size: 18 * root.u;
+        vertical-alignment: center;
+    }
+}

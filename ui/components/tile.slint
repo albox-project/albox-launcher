@@ -1,0 +1,130 @@
+import { Theme, Elevation } from "../theme.slint";
+import { ShadowRing } from "shadow.slint";
+
+export struct TileView {
+    label: string,
+    icon: string,
+    color: color,
+    image: image,
+    has-icon-image: bool,
+    running: bool,
+    favorite: bool,
+}
+
+export component TileArtwork inherits Rectangle {
+    in property <TileView> data;
+    background: root.data.color;
+    // Only icon tiles (render fixtures) need the per-frame clip layer.
+    clip: root.data.has-icon-image;
+    if root.data.has-icon-image: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.data.image;
+        image-fit: cover;
+    }
+}
+
+/// One app tile. The root keeps the rest rect (272x154u); the focused body
+/// grows about its centre to 320x182u and draws beyond it.
+export component AppTile inherits Rectangle {
+    in property <TileView> data;
+    in property <length> u;
+    in property <bool> focused: false;
+    // 0 draws the Home focus shadow, 1 the grid one; in between both, crossed (the
+    // Quick access row passes it its travel).
+    in property <float> grid-mix: 0;
+    callback hovered();
+    callback clicked();
+    callback scrolled(length);
+    callback context-menu();
+
+    out property <float> focus-t: root.focused ? 1 : 0;
+    animate focus-t { duration: 200ms; easing: ease-out; }
+
+    property <length> body-w: (272 + 48 * root.focus-t) * root.u;
+    property <length> body-h: (154 + 28 * root.focus-t) * root.u;
+    // Shadow scale relative to the 320u reference body.
+    property <float> s: root.body-w / (320 * root.u);
+
+    // Top-left of the card's current box.
+    property <length> bx: (root.width - root.body-w) / 2;
+    property <length> by: (root.height - root.body-h) / 2;
+
+    width: 272 * root.u;
+    height: 154 * root.u;
+
+    for grid in [false, true]: ShadowRing {
+        property <float> share: grid ? root.grid-mix : 1 - root.grid-mix;
+        visible: root.focus-t > 0 && self.share > 0 && Elevation.live;
+        alpha: root.focus-t * self.share;
+        source: grid ? @image-url("../../assets/shadows/tile-grid-focus.png")
+            : @image-url("../../assets/shadows/tile-home-focus.png");
+        mask-width: grid ? 194 : 208;
+        mask-height: grid ? 125 : 139;
+        body-x: grid ? 17 : 24;
+        body-y: grid ? 12 : 17;
+        body-width: 160;
+        body-height: 91;
+        inset: 7;
+        target-x: root.width / 2 - (160 * root.u + self.body-x * 2 * root.u) * root.s;
+        target-y: root.height / 2 - (91 * root.u + self.body-y * 2 * root.u) * root.s;
+        target-width: self.mask-width * 2 * root.u * root.s;
+        target-height: self.mask-height * 2 * root.u * root.s;
+    }
+
+    TileArtwork {
+        x: (root.width - root.body-w) / 2;
+        y: (root.height - root.body-h) / 2;
+        width: root.body-w;
+        height: root.body-h;
+        data: root.data;
+        border-radius: (12 + 2 * root.focus-t) * root.u;
+        border-width: (0.75 + 0.25 * root.focus-t) * root.u;
+        border-color: Theme.text.with-alpha((36 + 41 * root.focus-t) / 255);
+    }
+
+    Text {
+        x: (root.width - root.body-w) / 2;
+        y: (root.height - root.body-h) / 2;
+        width: root.body-w;
+        height: root.body-h;
+        text: root.data.label;
+        color: Theme.text;
+        font-size: (22 + 4 * root.focus-t) * root.u;
+        font-weight: 500;
+        overflow: elide;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    // Badges follow the card's box; each SVG's viewBox is its badge box at rest or focused.
+    if root.data.running: Image {
+        // Ring box: 26 px at +21 (rest), 30 px at +25 (focused): a 20/24 px dot with a 3 px ring.
+        x: root.bx + (10.5 + 2 * root.focus-t) * root.u;
+        y: root.by + (10.5 + 2 * root.focus-t) * root.u;
+        width: (13 + 2 * root.focus-t) * root.u;
+        height: self.width;
+        source: root.focus-t < 0.5 ? @image-url("../../assets/badges/running-dot-rest.svg")
+            : @image-url("../../assets/badges/running-dot-focus.svg");
+        image-fit: fill;
+    }
+    if root.data.favorite: Image {
+        // 42 px at inset 20 (rest), 48 px at inset 24 (focused).
+        width: (21 + 3 * root.focus-t) * root.u;
+        height: self.width;
+        x: root.bx + root.body-w - (10 + 2 * root.focus-t) * root.u - self.width;
+        y: root.by + (10 + 2 * root.focus-t) * root.u;
+        source: root.focus-t < 0.5 ? @image-url("../../assets/badges/favorite-rest.svg")
+            : @image-url("../../assets/badges/favorite-focus.svg");
+        image-fit: fill;
+    }
+
+    TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.move { root.hovered(); }
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right { root.context-menu(); }
+        }
+        scroll-event(event) => { root.scrolled(-event.delta-y); accept }
+        clicked => { root.clicked(); }
+    }
+}

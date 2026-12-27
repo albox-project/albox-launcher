@@ -1,0 +1,49 @@
+import { Theme } from "../theme.slint";
+
+/// Press-and-hold action menu of an app card: the rows of the 240x150u bubble
+/// body (Penpot 'Popup bubble' components), 224x42u at x 8u, y 8/54/100u, with a
+/// 3x26u amber bar on the selected row. The window draws the bubble.
+export component ActionMenu inherits Rectangle {
+    in property <length> u;
+    in property <[string]> items: [];
+    in property <int> selected: 0;
+    callback item-hovered(int);
+    callback item-clicked(int);
+
+    width: 240 * root.u;
+    height: 150 * root.u;
+    for item[index] in root.items: Rectangle {
+        x: 8 * root.u;
+        y: (8 + 46 * index) * root.u;
+        width: 224 * root.u;
+        height: 42 * root.u;
+        border-radius: 8 * root.u;
+        background: index == root.selected ? #2a3342 : transparent;
+        if index == root.selected: Rectangle {
+            x: 0;
+            y: 8 * root.u;
+            width: 3 * root.u;
+            height: 26 * root.u;
+            border-radius: 1.5 * root.u;
+            background: Theme.accent;
+        }
+        Text {
+            x: 18 * root.u;
+            y: 10 * root.u;
+            width: 190 * root.u;
+            height: 22 * root.u;
+            text: item;
+            color: Theme.text;
+            font-size: 16 * root.u;
+            font-weight: index == root.selected ? 600 : 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        TouchArea {
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.move { root.item-hovered(index); }
+            }
+            clicked => { root.item-clicked(index); }
+        }
+    }
+}

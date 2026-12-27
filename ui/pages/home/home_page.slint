@@ -1,0 +1,499 @@
+import { Theme, Elevation, Motion } from "../../theme.slint";
+import { ShadowRing, StatusShadow, TileRestShadow } from "../../components/shadow.slint";
+import { TileView, AppTile } from "../../components/tile.slint";
+import { RoundButton } from "../../components/round_button.slint";
+import { StatusBar } from "../../components/status_bar.slint";
+import { EmptyWidgetSlot } from "../../components/widget_card.slint";
+import { SideMenu } from "../../components/side_menu.slint";
+import { SectionHeading } from "../../components/section_heading.slint";
+import { Toast } from "../../components/toast.slint";
+import { RemoteKeys } from "remote_keys.slint";
+import { MediaWidgetLayer } from "media_widget_layer.slint";
+import { ActionPopup } from "action_popup.slint";
+import { ScrollHint } from "scroll_hint.slint";
+
+export component MainWindow inherits Window {
+    default-font-family: "Plus Jakarta Sans";
+    in property <[TileView]> tiles;
+    // Catalogue indices of the Quick access apps, in slot order.
+    in property <[int]> quick-apps: [];
+    // Grid only: the focused Quick access slot, -1 in All apps.
+    in-out property <int> quick-slot: -1;
+    // Home only: the Quick access slot of the menu's owner, set by the controller.
+    in property <int> home-menu-slot: 0;
+    in-out property <int> focused-index: 0;
+    in property <string> clock-text: "0:00";
+    in property <string> date-text: "Thu 1 Jan";
+    in property <string> toast: "";
+    in-out property <[string]> menu-items: [];
+    in-out property <int> menu-selected: 0;
+    in-out property <bool> pressed: false;
+    in property <int> mode: 0;
+    in-out property <bool> side-menu-open: false;
+    in-out property <bool> hamburger-focused: false;
+    in-out property <bool> grid-view: false;
+    in-out property <bool> widgets-focused: false;
+    // Media widget level 2: -1 is the card, 0..2 previous, pause, next.
+    in-out property <int> widget-control: -1;
+    // Grid only: the focused app is a Quick access slot, not an All apps tile.
+    in-out property <bool> quick-focused: false;
+    // 0 menu button, 1 widget, 2 widget controls, 3 home apps, 4 Quick access, 5 All apps.
+    out property <int> focus-zone: root.hamburger-focused ? 0
+        : root.grid-view ? (root.quick-focused ? 4 : 5)
+        : root.widgets-focused ? (root.widget-control >= 0 ? 2 : 1)
+        : 3;
+    // Status placeholders; no backend sets them yet.
+    in property <bool> status-bluetooth: true;
+    in property <bool> status-wifi: true;
+    in property <bool> status-ethernet: false;
+    // Six-column 4K÷2 geometry in 1920×1080 logical units.
+    out property <int> columns: 6;
+    in-out property <int> grid-scroll-row: 0;
+    out property <int> grid-visible-rows: 3;
+    out property <length> u: min(root.width / 1920, root.height / 1080);
+    out property <length> canvas-x: (root.width - 1920 * root.u) / 2;
+    out property <length> canvas-y: (root.height - 1080 * root.u) / 2;
+    // Canvas edges snapped outwards to whole pixels, for the cached backdrop.
+    property <length> backdrop-x: floor(root.canvas-x / 1phx) * 1phx;
+    property <length> backdrop-y: floor(root.canvas-y / 1phx) * 1phx;
+    property <length> backdrop-right: ceil((root.canvas-x + 1920 * root.u) / 1phx) * 1phx;
+    property <length> backdrop-bottom: ceil((root.canvas-y + 1080 * root.u) / 1phx) * 1phx;
+
+    out property <length> tile-width: 272 * root.u;
+    out property <length> tile-pitch: 304 * root.u;
+    out property <length> row-x: root.canvas-x + 64 * root.u;
+    out property <length> row-y: root.canvas-y + 868 * root.u;
+    out property <length> grid-quick-y: root.canvas-y + 182 * root.u;
+    out property <length> grid-row1-y: root.canvas-y + 438 * root.u;
+    out property <length> grid-row-pitch: 190 * root.u;
+    out property <length> row-width: 5 * root.tile-pitch + root.tile-width;
+    out property <length> row-height: 154 * root.u;
+    // Focused tile expands ~1.18× from its center point (320×182u).
+    out property <length> focused-tile-width: 320 * root.u;
+    out property <length> focused-tile-height: 182 * root.u;
+
+    out property <length> card-x: root.canvas-x + 64 * root.u;
+    out property <length> card-y: root.canvas-y + 160 * root.u;
+    out property <length> card-pitch: 608 * root.u;
+    out property <length> card-width: 576 * root.u;
+    out property <length> card-height: 576 * root.u;
+
+    out property <length> hamburger-x: root.canvas-x + 64 * root.u;
+    out property <length> hamburger-y: root.canvas-y + 44 * root.u;
+    out property <length> hamburger-width: 56 * root.u;
+    out property <length> hamburger-height: 56 * root.u;
+
+    out property <int> status-icon-count: (root.status-bluetooth ? 1 : 0) + (root.status-wifi ? 1 : 0) + (root.status-ethernet ? 1 : 0);
+    property <length> status-formula-width: root.status-icon-count == 0 ? 226 * root.u : (246 + 42 * root.status-icon-count) * root.u;
+    out property <length> status-right-padding: 24 * root.u;
+    property <length> status-gap: 12 * root.u;
+    out property <length> status-divider-x: (42 * root.status-icon-count + 26) * root.u;
+    out property <length> status-date-x: root.status-icon-count == 0 ? 24 * root.u : root.status-divider-x + 19 * root.u;
+    out property <length> status-date-width: status-bar.date-width;
+    out property <length> status-time-x: status-bar.time-x;
+    out property <length> status-time-width: status-bar.time-width;
+    out property <length> status-time-slot: status-bar.time-slot;
+    out property <length> status-need-width: status-bar.need-width;
+    out property <length> status-width: max(root.status-formula-width, status-bar.need-width);
+    out property <length> status-x: root.canvas-x + 1856 * root.u - root.status-width;
+    out property <length> status-y: root.canvas-y + 44 * root.u;
+    out property <length> status-height: 56 * root.u;
+
+    out property <length> menu-x: root.canvas-x;
+    out property <length> menu-y: root.canvas-y;
+    out property <length> menu-width: 480 * root.u;
+    out property <length> menu-height: 1080 * root.u;
+
+    // Motion state: unit-less floats only so resizing never starts an animation.
+    out property <float> grid-t: root.grid-view ? 1 : 0;
+    animate grid-t { duration: Motion.grid-total; easing: linear; }
+    // grid-t == 1 as the cached wallpaper layer reads it: set only here, so a
+    // frame of the change does not redraw that layer. Nothing inside a cached
+    // layer may read grid-t itself.
+    property <bool> grid-settled: false;
+    changed grid-t => { root.grid-settled = root.grid-t == 1; }
+    pure function phase(t: float, a: float, b: float) -> float {
+        let p = max(0, min(1, (t - a) / (b - a)));
+        p * p * (3 - 2 * p)
+    }
+    out property <float> widget-alpha: 1 - root.phase(root.grid-t, 0, Motion.widget-fade-end);
+    out property <float> quick-p: root.phase(root.grid-t, Motion.quick-start, Motion.quick-end);
+    out property <float> all-p: root.phase(root.grid-t, Motion.all-start, 1);
+    // The one Quick access row and its label, Home place to grid place.
+    out property <length> quick-y: root.row-y + (root.grid-quick-y - root.row-y) * root.quick-p;
+    out property <length> quick-label-y: root.canvas-y + (812 + (132 - 812) * root.quick-p) * root.u;
+    // All apps (heading, rows, rings, scroll pill) rise from just below the canvas:
+    // the heading (388u) starts at 1080u.
+    out property <length> all-shift: (1080 - 388) * root.u * (1 - root.all-p);
+    out property <float> drawer-t: root.side-menu-open ? 1 : 0;
+    animate drawer-t { duration: 340ms; easing: ease-out; }
+    property <float> drawer-from: -1;
+    out property <length> drawer-x: root.menu-x + root.drawer-from * (1 - root.drawer-t) * root.menu-width;
+
+    // The pill stays while All apps slides away on the way back.
+    out property <bool> has-more-below: root.grid-t > 0 && (root.grid-scroll-row + root.grid-visible-rows) * 6 < root.tiles.length;
+
+    // From the first frame until one second later, the moving copy of the still home is
+    // drawn unseen below the still one, so that the first grid_open finds its layers.
+    property <bool> warming: true;
+    Timer {
+        interval: 1s;
+        running: root.warming && root.width > 0;
+        triggered => { root.warming = false; }
+    }
+
+    pure public function tile-in-grid(i: int) -> bool {
+        floor(i / 6) >= root.grid-scroll-row && floor(i / 6) < root.grid-scroll-row + root.grid-visible-rows
+    }
+    // Current top-left of All apps tile i, the rise included.
+    pure public function tile-x(i: int) -> length {
+        root.row-x + mod(i, 6) * root.tile-pitch
+    }
+    pure public function tile-y(i: int) -> length {
+        root.grid-row1-y + (floor(i / 6) - root.grid-scroll-row) * root.grid-row-pitch + root.all-shift
+    }
+
+    callback move-focus(int); callback activate(); callback go-back(); callback go-home();
+    callback tile-hovered(int); callback tile-clicked(int); callback tile-scrolled(length);
+    callback tile-context-menu(int); callback ok-pressed(); callback ok-released(); callback ok-canceled();
+    callback menu-clicked(int); callback menu-hovered(int);
+    callback side-menu-clicked(int);
+    callback widget-ok();
+    callback quick-hovered(int);
+    callback quick-clicked(int);
+    callback quick-context-menu(int);
+    callback key-debug(string);
+
+    // The action menu of a grid or Home Quick access card, and where it goes (values in u).
+    out property <bool> menu-open: root.menu-items.length > 0 && !root.side-menu-open;
+    out property <int> owner-column: !root.grid-view ? root.home-menu-slot
+        : root.quick-focused ? root.quick-slot : mod(root.focused-index, 6);
+    out property <length> owner-x: root.row-x + root.owner-column * root.tile-pitch;
+    out property <length> owner-y: !root.grid-view || root.quick-focused
+        ? root.quick-y : root.tile-y(root.focused-index);
+    // The popup is centred on the focused card, 14u below or above it.
+    out property <bool> action-menu-above: root.owner-y + (182 + 150) * root.u > root.canvas-y + (1080 - 44) * root.u;
+    out property <length> action-menu-x: max(root.canvas-x + 64 * root.u,
+        min(root.owner-x + 16 * root.u, root.canvas-x + (1856 - 240) * root.u));
+    out property <length> action-menu-y: root.action-menu-above
+        ? root.owner-y - 178 * root.u
+        : root.owner-y + 182 * root.u;
+    // Top of the 240x160u bubble, whose 10u arrow points at the card.
+    out property <length> action-bubble-y: root.action-menu-above
+        ? root.action-menu-y
+        : root.action-menu-y - 10 * root.u;
+
+    title: "ALBOX";
+    preferred-width: 1280px; preferred-height: 720px;
+    background: Theme.bg;
+    forward-focus: key-handler;
+
+    key-handler := RemoteKeys {
+        x: 0px; y: 0px; width: root.width; height: root.height;
+        side-menu-open <=> root.side-menu-open;
+        menu-items <=> root.menu-items;
+        menu-selected <=> root.menu-selected;
+        pressed <=> root.pressed;
+        hamburger-focused: root.hamburger-focused;
+        grid-view: root.grid-view;
+        widgets-focused: root.widgets-focused;
+        app-count: root.tiles.length;
+        move-focus(d) => { root.move-focus(d); }
+        go-home => { root.go-home(); }
+        go-back => { root.go-back(); }
+        ok-pressed => { root.ok-pressed(); }
+        ok-released => { root.ok-released(); }
+        ok-canceled => { root.ok-canceled(); }
+        menu-clicked(i) => { root.menu-clicked(i); }
+        side-menu-clicked(i) => { root.side-menu-clicked(i); }
+        widget-ok => { root.widget-ok(); }
+        key-debug(s) => { root.key-debug(s); }
+    }
+
+    // Dual-layer cached static home backdrop (wallpaper, rest shadows of the
+    // menu button, status pill, widget and app tiles, empty widget slots). The
+    // moving copy follows the change and also holds the settled grid's rest
+    // shadows in its wallpaper layer.
+    for moving in [true, false]: Rectangle {
+        x: 0px; y: 0px; width: 0px; height: 0px;
+        visible: moving ? root.grid-t > 0 || root.warming : root.grid-t == 0;
+        Rectangle {
+            x: 0px; y: 0px; width: 0px; height: 0px;
+            cache-rendering-hint: !moving;
+            Rectangle {
+                x: 0px; y: 0px; width: 0px; height: 0px;
+                cache-rendering-hint: moving;
+                Rectangle {
+                    x: root.backdrop-x; y: root.backdrop-y;
+                    width: root.backdrop-right - root.backdrop-x;
+                    height: root.backdrop-bottom - root.backdrop-y;
+                    background: Theme.bg;
+                }
+                Image {
+                    x: root.canvas-x; y: root.canvas-y;
+                    width: 1920 * root.u; height: 1080 * root.u;
+                    source: @image-url("../../../assets/home-wallpaper.jpg");
+                    image-fit: cover;
+                }
+                Image {
+                    visible: Elevation.still;
+                    x: root.hamburger-x - 22 * root.u;
+                    y: root.hamburger-y - 18 * root.u;
+                    width: 100 * root.u;
+                    height: 102 * root.u;
+                    source: @image-url("../../../assets/shadows/menu-rest.png");
+                    image-fit: fill;
+                }
+                StatusShadow {
+                    visible: Elevation.still;
+                    u: root.u;
+                    pill-x: root.status-x;
+                    pill-y: root.status-y;
+                    pill-width: root.status-width;
+                }
+                // Grid rest shadows at their settled place, cached in the moving copy's
+                // wallpaper layer. Read only grid-settled, the scroll row, the catalogue
+                // and geometry here: never grid-t, all-shift, quick-y, widget-alpha or focus.
+                for k in root.quick-apps.length: TileRestShadow {
+                    visible: moving && root.grid-settled && Elevation.still;
+                    u: root.u;
+                    tile-x: root.row-x + k * root.tile-pitch;
+                    tile-y: root.grid-quick-y;
+                }
+                for i in root.tiles.length: TileRestShadow {
+                    visible: moving && root.grid-settled && Elevation.still && root.tile-in-grid(i);
+                    u: root.u;
+                    tile-x: root.tile-x(i);
+                    tile-y: root.grid-row1-y + (floor(i / 6) - root.grid-scroll-row) * root.grid-row-pitch;
+                }
+            }
+            // Still copy only: the moving one draws it with the card, below.
+            if !moving: ShadowRing {
+                visible: Elevation.still;
+                source: @image-url("../../../assets/shadows/widget-rest.png");
+                mask-width: 318;
+                mask-height: 318;
+                body-x: 15;
+                body-y: 11;
+                body-width: 288;
+                body-height: 288;
+                inset: 9;
+                target-x: root.card-x - 30 * root.u;
+                target-y: root.card-y - 22 * root.u;
+                target-width: 636 * root.u;
+                target-height: 636 * root.u;
+            }
+            // Rest shadows of the Home row, still.
+            for k in root.quick-apps.length: TileRestShadow {
+                visible: !moving && Elevation.still;
+                u: root.u;
+                tile-x: root.row-x + k * root.tile-pitch;
+                tile-y: root.row-y;
+            }
+            // Rest shadows of the travelling row, drawn per frame.
+            for k in root.quick-apps.length: TileRestShadow {
+                visible: moving && Elevation.live && root.grid-t > 0 && !root.grid-settled;
+                u: root.u;
+                tile-x: root.row-x + k * root.tile-pitch;
+                tile-y: root.quick-y;
+            }
+            for i in root.tiles.length: TileRestShadow {
+                visible: moving && Elevation.live && root.grid-t > 0 && !root.grid-settled && root.tile-in-grid(i);
+                u: root.u;
+                tile-x: root.tile-x(i);
+                tile-y: root.tile-y(i);
+            }
+            for k in 2: EmptyWidgetSlot {
+                visible: !moving || root.widget-alpha > 0;
+                opacity: moving ? root.widget-alpha : 1;
+                x: root.card-x + (k + 1) * root.card-pitch;
+                y: root.card-y;
+                width: root.card-width;
+                height: root.card-height;
+                u: root.u;
+            }
+        }
+    }
+
+    // Populated MediaWidget (Slot 1 on Home; only widget slot that accepts focus).
+    // The widget row's card and rest ring fade as one Skia layer (no ring showing
+    // through a translucent card); the clip keeps that layer to the card's area.
+    MediaWidgetLayer {
+        x: root.card-x - 64 * root.u;
+        y: root.card-y - 64 * root.u;
+        width: root.card-width + 128 * root.u;
+        height: root.card-height + 128 * root.u;
+        visible: root.widget-alpha > 0;
+        u: root.u;
+        card-width: root.card-width;
+        card-height: root.card-height;
+        alpha: root.widget-alpha;
+        moving: root.grid-t > 0;
+        focused: root.focus-zone == 1 || root.focus-zone == 2;
+        control: root.widget-control;
+    }
+
+    property <float> menu-focus-t: root.focus-zone == 0 ? 1 : 0;
+    animate menu-focus-t { duration: 200ms; easing: ease-out; }
+
+    menu-button := RoundButton {
+        x: root.hamburger-x;
+        y: root.hamburger-y;
+        width: root.hamburger-width;
+        height: root.hamburger-height;
+        focused: root.focus-zone == 0;
+        rest-circle: @image-url("../../../assets/buttons/menu-rest.png");
+        focus-circle: @image-url("../../../assets/buttons/lg-focus.png");
+        rest-icon: @image-url("../../../assets/buttons/menu-rest-icon.svg");
+        focus-icon: @image-url("../../../assets/buttons/menu-focus-icon.svg");
+        focus-shadow: @image-url("../../../assets/shadows/menu-focus-extra.png");
+        shadow-x: -18 * root.u;
+        shadow-y: -16 * root.u;
+        shadow-width: 92 * root.u;
+        shadow-height: 96 * root.u;
+        shadow-alpha: root.menu-focus-t;
+        clicked => { key-handler.toggle-side-menu(); }
+    }
+
+    status-bar := StatusBar {
+        x: root.status-x;
+        y: root.status-y;
+        width: root.status-width;
+        height: root.status-height;
+        u: root.u;
+        clock-text: root.clock-text;
+        date-text: root.date-text;
+        show-bluetooth: root.status-bluetooth;
+        show-wifi: root.status-wifi;
+        show-ethernet: root.status-ethernet;
+        date-x: root.status-date-x;
+        divider-x: root.status-divider-x;
+        gap: root.status-gap;
+        right-padding: root.status-right-padding;
+    }
+
+    // One instance per position; the focused tile has the highest z, inside
+    // this layer only.
+    tiles-layer := Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+
+        // Quick access: one row, on Home and in the grid; it travels between the two places.
+        for app[k] in root.quick-apps: AppTile {
+            z: self.focus-t;
+            x: root.row-x + k * root.tile-pitch;
+            y: root.quick-y;
+            data: root.tiles[app];
+            u: root.u;
+            grid-mix: root.quick-p;
+            focused: (root.focus-zone == 3 || root.focus-zone == 4) && root.focused-index == app;
+            hovered => { root.quick-hovered(k); }
+            clicked => {
+                if root.grid-view { root.quick-focused = true; }
+                root.quick-clicked(k);
+            }
+            scrolled(delta) => { root.tile-scrolled(delta); }
+            context-menu => { root.quick-context-menu(k); }
+        }
+
+        // All apps
+        for tile[i] in root.tiles: AppTile {
+            visible: root.tile-in-grid(i) && root.grid-t > 0;
+            z: self.focus-t;
+            x: root.tile-x(i);
+            y: root.tile-y(i);
+            data: tile;
+            u: root.u;
+            grid-mix: 1;
+            focused: root.focus-zone == 5 && root.focused-index == i;
+            hovered => { root.tile-hovered(i); }
+            clicked => {
+                root.quick-focused = false;
+                root.tile-clicked(i);
+            }
+            scrolled(delta) => { root.tile-scrolled(delta); }
+            context-menu => { root.tile-context-menu(i); }
+        }
+    }
+
+    // Headings, above the tiles so that a focus shadow never darkens them.
+    out property <string> quick-label: "Quick access";
+    SectionHeading {
+        x: root.canvas-x + 64 * root.u;
+        y: root.quick-label-y;
+        u: root.u;
+        text: root.quick-label;
+    }
+    if root.grid-t > 0: SectionHeading {
+        x: root.canvas-x + 64 * root.u;
+        y: root.canvas-y + 388 * root.u + root.all-shift;
+        u: root.u;
+        text: "All apps";
+    }
+
+    if root.tiles.length == 0: Text {
+        x: root.row-x;
+        y: root.quick-y;
+        width: root.row-width;
+        text: "No apps available";
+        color: Theme.text-dim;
+        font-size: 24 * root.u;
+        horizontal-alignment: center;
+    }
+
+    if root.has-more-below: ScrollHint {
+        x: 0px; y: 0px; width: root.width; height: root.height;
+        u: root.u;
+        canvas-x: root.canvas-x;
+        canvas-y: root.canvas-y;
+        all-shift: root.all-shift;
+    }
+
+    // Action menu layers: nothing is dimmed.
+    if root.menu-open: ActionPopup {
+        x: 0px; y: 0px; width: root.width; height: root.height;
+        u: root.u;
+        action-menu-x: root.action-menu-x;
+        action-menu-y: root.action-menu-y;
+        action-bubble-y: root.action-bubble-y;
+        above: root.action-menu-above;
+        items: root.menu-items;
+        selected: root.menu-selected;
+        item-hovered(i) => { root.menu-hovered(i); }
+        item-clicked(i) => { root.menu-clicked(i); }
+    }
+
+    if root.toast != "": Toast {
+        x: root.canvas-x + 140 * root.u;
+        y: root.canvas-y + 44 * root.u;
+        width: 700 * root.u;
+        height: 56 * root.u;
+        u: root.u;
+        text: root.toast;
+    }
+
+    if root.side-menu-open: TouchArea {
+        x: root.canvas-x + root.menu-width;
+        y: root.canvas-y;
+        width: 1920 * root.u - root.menu-width;
+        height: 1080 * root.u;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down || event.kind == PointerEventKind.move { }
+        }
+        scroll-event(event) => { accept }
+    }
+
+    SideMenu {
+        visible: root.drawer-t > 0;
+        x: root.drawer-x;
+        y: root.menu-y;
+        width: root.menu-width;
+        height: root.menu-height;
+        u: root.u;
+        interactive: root.side-menu-open;
+        selected: root.menu-selected;
+        item-clicked(k) => { root.side-menu-clicked(k); }
+    }
+}

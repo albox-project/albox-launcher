@@ -1,0 +1,45 @@
+import { Elevation } from "../theme.slint";
+
+/// A round button from two Penpot exports: the circle (fill and edge line)
+/// and the glyph, an SVG whose viewBox is the button board. Both fill the
+/// button's rect. Code picks the pair for the state, places the focus shadow
+/// mask and takes input. Buttons never change size on their own focus.
+export component RoundButton {
+    in property <bool> focused: false;
+    in property <image> rest-circle;
+    in property <image> focus-circle;
+    in property <image> rest-icon;
+    in property <image> focus-icon;
+    // Focus shadow mask under the circle, in the button's coordinates.
+    in property <image> focus-shadow;
+    in property <length> shadow-x;
+    in property <length> shadow-y;
+    in property <length> shadow-width;
+    in property <length> shadow-height;
+    in property <float> shadow-alpha: root.focused ? 1 : 0;
+    callback clicked();
+
+    Image {
+        visible: root.shadow-alpha > 0 && Elevation.live;
+        opacity: root.shadow-alpha;
+        x: root.shadow-x;
+        y: root.shadow-y;
+        width: root.shadow-width;
+        height: root.shadow-height;
+        source: root.focus-shadow;
+        image-fit: fill;
+    }
+    Image {
+        x: 0; y: 0; width: root.width; height: root.height;
+        source: root.focused ? root.focus-circle : root.rest-circle;
+        image-fit: fill;
+    }
+    Image {
+        x: 0; y: 0; width: root.width; height: root.height;
+        source: root.focused ? root.focus-icon : root.rest-icon;
+        image-fit: fill;
+    }
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
