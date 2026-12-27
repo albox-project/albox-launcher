@@ -4,8 +4,8 @@ use crate::debug::DebugLog;
 use crate::dispatcher::{Command, Operation, Update};
 use crate::model::{Direction, Tile};
 use crate::navigation::{
-    default_focus, grid_slot_focus, home_row_focus, DefaultFocus, FocusSection, GridMove, GridSlot,
-    HomeSection, COLUMNS,
+    default_focus, grid_slot_focus, home_row_focus, quick_order, DefaultFocus, FocusSection,
+    GridMove, GridSlot, HomeSection, COLUMNS,
 };
 use crate::{tile_view, MainWindow, TileView};
 use slint::{ComponentHandle, Model, SharedString};
@@ -69,6 +69,14 @@ fn smoke_mode() -> bool {
     std::env::var_os("ALBOX_WAYLAND_SMOKE").is_some()
 }
 
+/// The app whose All apps row the scroll position must show; Quick access is above row 1.
+const fn scroll_index(slot: GridSlot) -> usize {
+    match slot {
+        GridSlot::Quick(_) => 0,
+        GridSlot::All(i) => i,
+    }
+}
+
 /// Mutable UI state and timers owned by the launcher event loop thread.
 pub struct LauncherHandles {
     pub tiles: Rc<RefCell<Vec<Tile>>>,
@@ -88,6 +96,10 @@ pub struct LauncherHandles {
     pub debug: Rc<DebugLog>,
     /// No focus move since the default: a new app list applies the default again.
     pub focus_is_default: Rc<Cell<bool>>,
+    pub favorites: Rc<RefCell<HashSet<String>>>,
+    /// Catalogue indices of the Quick access apps; `quick_model` mirrors it for Slint.
+    pub quick: Rc<RefCell<Vec<usize>>>,
+    pub quick_model: Rc<slint::VecModel<i32>>,
 }
 
 impl LauncherHandles {
@@ -157,18 +169,116 @@ impl LauncherHandles {
         window.set_pressed(false);
     }
 
+    fn quick_len(&self) -> usize {
+        self.quick.borrow().len()
+    }
+
+    /// Catalogue index of the app in Quick access slot `k`.
+    fn quick_app(&self, k: usize) -> usize {
+        GridSlot::Quick(k).app(&self.quick.borrow())
+    }
+
+    fn quick_position(&self, app: usize) -> Option<usize> {
+        self.quick.borrow().iter().position(|&i| i == app)
+    }
+
+    /// Put Home focus on Quick access slot `k`.
+    fn set_home_slot(&self, window: &MainWindow, k: usize) {
+        self.home_apps_last_focus.set(k);
+        self.state.set(self.quick_app(k));
+        window.set_focused_index(self.state.get() as i32);
+    }
+
+    /// The badge flags of every tile and the Quick access order, both from
+    /// `running` and `favorites`.
+    fn refresh_flags(&self) {
+        let mut favorite = Vec::new();
+        for (i, tile) in self.tiles.borrow().iter().enumerate() {
+            let flags = (
+                self.running.borrow().contains(&tile.id),
+                self.favorites.borrow().contains(&tile.id),
+            );
+            favorite.push(flags.1);
+            if let Some(mut view) = self.views.row_data(i) {
+                if (view.running, view.favorite) != flags {
+                    (view.running, view.favorite) = flags;
+                    self.views.set_row_data(i, view);
+                }
+            }
+        }
+        let order = quick_order(&favorite);
+        if *self.quick.borrow() != order {
+            self.quick_model
+                .set_vec(order.iter().map(|&i| i as i32).collect::<Vec<_>>());
+            *self.quick.borrow_mut() = order;
+        }
+    }
+
+    /// Replace the favourites; focus on a Quick access card follows its app.
+    fn set_favorites(&self, window: &MainWindow, favorites: HashSet<String>) {
+        let slot = match window.get_focus_zone() {
+            3 => Some(self.home_apps_last_focus.get()),
+            4 => match self.grid_last_focus.get() {
+                GridSlot::Quick(k) => Some(k),
+                GridSlot::All(_) => None,
+            },
+            _ => None,
+        };
+        let before = self.quick.borrow().clone();
+        let app = self.state.get();
+        *self.favorites.borrow_mut() = favorites;
+        self.refresh_flags();
+        if let Some(slot) = slot {
+            if *self.quick.borrow() != before {
+                self.apply_quick_focus(window, app, slot);
+            }
+        }
+    }
+
+    /// The order changed under a focused Quick access card: follow the app, else
+    /// keep the slot. The default focus stays on the first slot.
+    fn apply_quick_focus(&self, window: &MainWindow, app: usize, slot: usize) {
+        if self.quick_len() == 0 {
+            return;
+        }
+        let k = self
+            .quick_position(app)
+            .unwrap_or(slot.min(self.quick_len() - 1));
+        if window.get_grid_view() {
+            self.set_grid_slot(window, GridSlot::Quick(k));
+        } else if self.focus_is_default.get() {
+            self.set_home_slot(window, 0);
+        } else {
+            self.set_home_slot(window, k);
+        }
+    }
+
+    fn menu_items_for(&self, app: usize) -> [&'static str; 3] {
+        let favorite = self
+            .tiles
+            .borrow()
+            .get(app)
+            .is_some_and(|tile| self.favorites.borrow().contains(&tile.id));
+        let middle = if favorite {
+            "Remove from favorite"
+        } else {
+            "Add to favorite"
+        };
+        ["Start", middle, "Stop"]
+    }
+
     pub fn restore_home_focus(&self, window: &MainWindow) {
         let count = self.tiles.borrow().len();
         if count == 0 && self.home_section.get() == HomeSection::Apps {
             self.focus_default(window);
             return;
         }
-        let home_idx = self
+        let slot = self
             .home_apps_last_focus
             .get()
-            .min(count.min(COLUMNS).saturating_sub(1));
-        self.state.set(home_idx);
-        window.set_focused_index(home_idx as i32);
+            .min(self.quick_len().saturating_sub(1));
+        self.state.set(self.quick_app(slot));
+        window.set_focused_index(self.state.get() as i32);
         window.set_widget_control(-1);
         window.set_widgets_focused(self.home_section.get() == HomeSection::Widgets);
     }
@@ -176,9 +286,7 @@ impl LauncherHandles {
     /// Put focus on the default place. Home only: callers leave the grid first.
     pub fn focus_default(&self, window: &MainWindow) {
         self.focus_is_default.set(true);
-        self.home_apps_last_focus.set(0);
-        self.state.set(0);
-        window.set_focused_index(0);
+        self.set_home_slot(window, 0);
         window.set_widget_control(-1);
         window.set_quick_focused(false);
         match default_focus(self.tiles.borrow().len(), HAS_WIDGET) {
@@ -198,32 +306,35 @@ impl LauncherHandles {
 
     /// Leave the widget row for the remembered app; without apps nothing moves.
     fn focus_app_row(&self, window: &MainWindow) {
-        let count = self.tiles.borrow().len();
-        if count == 0 {
+        if self.quick_len() == 0 {
             return;
         }
         self.home_section.set(HomeSection::Apps);
-        let next = self.home_apps_last_focus.get().min(count.min(COLUMNS) - 1);
-        self.state.set(next);
-        window.set_focused_index(next as i32);
+        let next = self.home_apps_last_focus.get().min(self.quick_len() - 1);
+        self.state.set(self.quick_app(next));
+        window.set_focused_index(self.state.get() as i32);
         window.set_widgets_focused(false);
     }
 
     /// Focus a grid slot: the app index, the section and the scroll position.
     fn set_grid_slot(&self, window: &MainWindow, slot: GridSlot) {
-        let index = slot.app();
+        let index = slot.app(&self.quick.borrow());
         self.grid_last_focus.set(slot);
         self.state.set(index);
         window.set_quick_focused(matches!(slot, GridSlot::Quick(_)));
+        window.set_quick_slot(match slot {
+            GridSlot::Quick(k) => k as i32,
+            GridSlot::All(_) => -1,
+        });
         window.set_focused_index(index as i32);
-        self.sync_grid_scroll(window, index, self.tiles.borrow().len());
+        self.sync_grid_scroll(window, scroll_index(slot), self.tiles.borrow().len());
     }
 
     /// The remembered grid slot, clamped to the current catalogue.
     fn last_grid_slot(&self) -> GridSlot {
         let count = self.tiles.borrow().len();
         match self.grid_last_focus.get() {
-            GridSlot::Quick(k) => GridSlot::Quick(k.min(count.min(COLUMNS).saturating_sub(1))),
+            GridSlot::Quick(k) => GridSlot::Quick(k.min(self.quick_len().saturating_sub(1))),
             GridSlot::All(i) => GridSlot::All(i.min(count.saturating_sub(1))),
         }
     }
@@ -250,10 +361,16 @@ impl LauncherHandles {
             };
             self.set_grid_slot(window, slot);
         } else {
-            self.home_section.set(HomeSection::Apps);
-            self.home_apps_last_focus.set(index);
-            self.state.set(index);
-            window.set_focused_index(index as i32);
+            // All apps cards are still hit while they slide away from Home.
+            let k = if quick {
+                Some(index)
+            } else {
+                self.quick_position(index)
+            };
+            if let Some(k) = k {
+                self.home_section.set(HomeSection::Apps);
+                self.set_home_slot(window, k);
+            }
         }
     }
 
@@ -327,13 +444,13 @@ impl LauncherHandles {
                 let home_id = self
                     .tiles
                     .borrow()
-                    .get(self.home_apps_last_focus.get())
+                    .get(self.quick_app(self.home_apps_last_focus.get()))
                     .map(|t| t.id.clone());
                 let grid_slot = self.grid_last_focus.get();
                 let grid_id = self
                     .tiles
                     .borrow()
-                    .get(grid_slot.app())
+                    .get(grid_slot.app(&self.quick.borrow()))
                     .map(|t| t.id.clone());
                 *self.tiles.borrow_mut() = tiles;
                 *self.running.borrow_mut() = running;
@@ -345,19 +462,22 @@ impl LauncherHandles {
                         .map(tile_view)
                         .collect::<Vec<_>>(),
                 );
+                self.refresh_flags();
                 let count = self.tiles.borrow().len();
                 let max_idx = count.saturating_sub(1);
-                let quick = count.min(COLUMNS);
+                let quick = self.quick_len();
                 let next_home = home_id
                     .and_then(|id| self.tiles.borrow().iter().position(|tile| tile.id == id))
-                    .filter(|&i| i < quick)
+                    .and_then(|i| self.quick_position(i))
                     .unwrap_or_else(|| {
                         self.home_apps_last_focus.get().min(quick.saturating_sub(1))
                     });
                 let found = grid_id
                     .and_then(|id| self.tiles.borrow().iter().position(|tile| tile.id == id));
                 let next_grid = match (grid_slot, found) {
-                    (GridSlot::Quick(_), Some(i)) if i < quick => GridSlot::Quick(i),
+                    (GridSlot::Quick(_), Some(i)) => self
+                        .quick_position(i)
+                        .map_or(GridSlot::All(i), GridSlot::Quick),
                     (_, Some(i)) => GridSlot::All(i),
                     (GridSlot::Quick(k), None) => GridSlot::Quick(k.min(quick.saturating_sub(1))),
                     (GridSlot::All(i), None) => GridSlot::All(i.min(max_idx)),
@@ -379,16 +499,29 @@ impl LauncherHandles {
                     || (count == 0 && self.home_section.get() == HomeSection::Apps)
                 {
                     self.focus_default(window);
-                    self.sync_grid_scroll(window, next_grid.app(), count);
+                    self.sync_grid_scroll(window, scroll_index(next_grid), count);
                 } else {
-                    self.state.set(next_home);
-                    window.set_focused_index(next_home as i32);
+                    self.set_home_slot(window, next_home);
                     window.set_widgets_focused(self.home_section.get() == HomeSection::Widgets);
-                    self.sync_grid_scroll(window, next_grid.app(), count);
+                    self.sync_grid_scroll(window, scroll_index(next_grid), count);
                 }
                 self.log_drawer(window);
             }
-            Update::Running(running) => *self.running.borrow_mut() = running,
+            Update::Running(running) => {
+                *self.running.borrow_mut() = running;
+                self.refresh_flags();
+            }
+            Update::Favorites { ids, saved } => {
+                self.set_favorites(window, ids.into_iter().collect());
+                // A late reply may change what the middle item of an open menu does.
+                if window.get_menu_items().row_count() > 0 {
+                    window.set_menu_items(menu_model(&self.menu_items_for(self.state.get())));
+                }
+                self.debug.log("LAUNCHER_ACTION", |fields| {
+                    fields.push_str(" op=favorite_save result=");
+                    fields.push_str(if saved { "ok" } else { "failed" });
+                });
+            }
             Update::Unavailable => {
                 self.available.set(false);
                 window.set_mode(MODE_BROWSE);
@@ -427,14 +560,10 @@ fn queue(
         return;
     }
     if smoke_mode() {
-        println!(
-            "LAUNCHER_DISPATCH_REQUEST op={} id={}",
-            format!("{op:?}").to_lowercase(),
-            id
-        );
+        println!("LAUNCHER_DISPATCH_REQUEST op={} id={}", op.as_str(), id);
     }
     debug.log("LAUNCHER_ACTION", |fields| {
-        fields.push_str(&format!(" op={} id={id}", format!("{op:?}").to_lowercase()));
+        fields.push_str(&format!(" op={} id={id}", op.as_str()));
     });
     if op == Operation::Launch {
         window.set_mode(MODE_LAUNCHING);
@@ -461,8 +590,12 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
         available: Rc::new(Cell::new(false)),
         debug: Rc::new(DebugLog::new()),
         focus_is_default: Rc::new(Cell::new(true)),
+        favorites: Rc::new(RefCell::new(HashSet::new())),
+        quick: Rc::new(RefCell::new(Vec::new())),
+        quick_model: Rc::new(slint::VecModel::default()),
     });
     window.set_tiles(handles.views.clone().into());
+    window.set_quick_apps(handles.quick_model.clone().into());
     window.set_clock_text(local_time_text().into());
     window.set_date_text(local_date_text().into());
 
@@ -534,12 +667,12 @@ fn wire_focus(window: &MainWindow, handles: &Rc<LauncherHandles>) {
         }
 
         if w.get_grid_view() {
-            match grid_slot_focus(h.last_grid_slot(), count, direction) {
+            match grid_slot_focus(h.last_grid_slot(), h.quick_len(), count, direction) {
                 GridMove::MenuButton => h.focus_menu_button(&w, FocusSection::Grid),
                 GridMove::Slot(slot) => {
                     h.set_grid_slot(&w, slot);
                     if smoke_mode() {
-                        if let Some(tile) = h.tiles.borrow().get(slot.app()) {
+                        if let Some(tile) = h.tiles.borrow().get(h.state.get()) {
                             println!("LAUNCHER_TILE_SELECTED id={}", tile.id);
                         }
                     }
@@ -577,12 +710,12 @@ fn wire_focus(window: &MainWindow, handles: &Rc<LauncherHandles>) {
             // Home apps row Down is a no-op per T996; Grid opens via Menu -> Apps.
             Direction::Down => {}
             Direction::Left | Direction::Right => {
-                let next = home_row_focus(h.state.get(), count, direction);
-                h.state.set(next);
-                h.home_apps_last_focus.set(next);
-                w.set_focused_index(next as i32);
+                let slot = h
+                    .quick_position(h.state.get())
+                    .unwrap_or(h.home_apps_last_focus.get());
+                h.set_home_slot(&w, home_row_focus(slot, count, direction));
                 if smoke_mode() {
-                    if let Some(tile) = h.tiles.borrow().get(next) {
+                    if let Some(tile) = h.tiles.borrow().get(h.state.get()) {
                         println!("LAUNCHER_TILE_SELECTED id={}", tile.id);
                     }
                 }
@@ -672,8 +805,11 @@ fn wire_actions(
         window.on_ok_pressed(move || {
             held.set(true);
             fired.set(false);
-            start_hold_timer(&h, weak.clone());
             if let Some(w) = weak.upgrade() {
+                // The action menu exists on the Apps screen only.
+                if w.get_grid_view() {
+                    start_hold_timer(&h, weak.clone());
+                }
                 w.set_pressed(true);
             }
         });
@@ -720,7 +856,7 @@ fn start_hold_timer(handles: &Rc<LauncherHandles>, weak: slint::Weak<MainWindow>
             }
             h.hold_fired.set(true);
             if !h.tiles.borrow().is_empty() {
-                w.set_menu_items(menu_model(&["Start", "Activate", "Stop", "Status"]));
+                w.set_menu_items(menu_model(&h.menu_items_for(h.state.get())));
                 w.set_menu_selected(0);
                 h.log_menu_open();
             }
@@ -756,6 +892,7 @@ fn wire_pointer_and_menus(
     {
         let h = handles.clone();
         let h_window = window.as_weak();
+        let a = activate.clone();
         window.on_tile_clicked(move |index| {
             let index = index.max(0) as usize;
             let Some(w) = h_window.upgrade() else {
@@ -764,9 +901,23 @@ fn wire_pointer_and_menus(
             if w.get_side_menu_open() || w.get_menu_items().row_count() > 0 {
                 return;
             }
-            // Slint set quick-focused to the section of the clicked tile.
-            h.focus_tile(&w, index, w.get_quick_focused());
-            activate(index);
+            h.focus_tile(&w, index, false);
+            a(index);
+        });
+    }
+    {
+        let h = handles.clone();
+        let weak = window.as_weak();
+        window.on_quick_clicked(move |k| {
+            let k = k.max(0) as usize;
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            if w.get_side_menu_open() || w.get_menu_items().row_count() > 0 {
+                return;
+            }
+            h.focus_tile(&w, k, true);
+            activate(h.quick_app(k));
         });
     }
     {
@@ -792,7 +943,8 @@ fn wire_pointer_and_menus(
                 let count = h.tiles.borrow().len();
                 w.set_widget_control(-1);
                 // The wheel never leaves the tiles for the menu button.
-                if let GridMove::Slot(slot) = grid_slot_focus(h.last_grid_slot(), count, direction)
+                if let GridMove::Slot(slot) =
+                    grid_slot_focus(h.last_grid_slot(), h.quick_len(), count, direction)
                 {
                     h.set_grid_slot(&w, slot);
                 }
@@ -805,12 +957,12 @@ fn wire_pointer_and_menus(
         let weak = window.as_weak();
         let context_menu = move |index: i32| {
             if let Some(w) = weak.upgrade() {
-                if w.get_side_menu_open() {
+                if w.get_side_menu_open() || !w.get_grid_view() {
                     return;
                 }
                 h.cancel_hold(&w);
                 h.focus_tile(&w, index.max(0) as usize, quick);
-                w.set_menu_items(menu_model(&["Start", "Activate", "Stop", "Status"]));
+                w.set_menu_items(menu_model(&h.menu_items_for(h.state.get())));
                 w.set_menu_selected(0);
                 h.log_focus(&w);
                 h.log_menu_open();
@@ -841,16 +993,18 @@ fn wire_pointer_and_menus(
             let Some(tile) = h.tiles.borrow().get(h.state.get()).cloned() else {
                 return;
             };
-            if index == 3 {
-                let status = if h.running.borrow().contains(&tile.id) {
-                    "Running"
+            if index == 1 {
+                let mut favorites = h.favorites.borrow().clone();
+                let op = if favorites.remove(&tile.id) {
+                    Operation::RemoveFavorite
                 } else {
-                    "Stopped"
+                    favorites.insert(tile.id.clone());
+                    Operation::AddFavorite
                 };
-                show_toast(&w, &h.toast_timer, &format!("{}: {status}", tile.label));
-                h.debug.log("LAUNCHER_ACTION", |fields| {
-                    fields.push_str(&format!(" op=status id={}", tile.id));
-                });
+                // Badges and Quick access change now, before the save is answered.
+                h.set_favorites(&w, favorites);
+                queue(&sender, &w, &h.toast_timer, &h.debug, op, &tile.id);
+                h.log_focus(&w);
                 return;
             }
             if !h.available.get() {
@@ -859,8 +1013,13 @@ fn wire_pointer_and_menus(
             }
             let op = match index {
                 0 => Operation::Launch,
-                1 => Operation::Activate,
-                2 => Operation::Stop,
+                2 if h.running.borrow().contains(&tile.id) => Operation::Stop,
+                2 => {
+                    h.debug.log("LAUNCHER_ACTION", |fields| {
+                        fields.push_str(&format!(" op=stop id={} result=not_running", tile.id));
+                    });
+                    return;
+                }
                 _ => return,
             };
             queue(&sender, &w, &h.toast_timer, &h.debug, op, &tile.id);

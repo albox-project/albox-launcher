@@ -246,6 +246,7 @@ def build():
         "drawer-edge.png": drawer_edge(),
         "control-sm-focus.png": plain(44, 44, 22, ICON_FOCUS),
         "control-md-focus.png": plain(52, 52, 26, ICON_FOCUS),
+        "action-menu.png": plain(240, 168, 10, [(20, 48, BLACK, 0.56)]),
     }
     worst = (0.0, "", (0, 0))
     for name, rest, focus in [

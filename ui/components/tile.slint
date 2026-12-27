@@ -7,6 +7,8 @@ export struct TileView {
     color: color,
     image: image,
     has-icon-image: bool,
+    running: bool,
+    favorite: bool,
 }
 
 export component TileArtwork inherits Rectangle {
@@ -43,6 +45,10 @@ export component AppTile inherits Rectangle {
     property <length> body-h: (154 + 28 * root.focus-t) * root.u;
     // Shadow scale relative to the 320u reference body.
     property <float> s: root.body-w / (320 * root.u);
+
+    // Top-left of the card's current box.
+    property <length> bx: (root.width - root.body-w) / 2;
+    property <length> by: (root.height - root.body-h) / 2;
 
     width: 272 * root.u;
     height: 154 * root.u;
@@ -89,6 +95,28 @@ export component AppTile inherits Rectangle {
         overflow: elide;
         horizontal-alignment: center;
         vertical-alignment: center;
+    }
+
+    // Badges follow the card's box; each SVG's viewBox is its badge box at rest or focused.
+    if root.data.running: Image {
+        // Ring box: 26 px at +21 (rest), 30 px at +25 (focused): a 20/24 px dot with a 3 px ring.
+        x: root.bx + (10.5 + 2 * root.focus-t) * root.u;
+        y: root.by + (10.5 + 2 * root.focus-t) * root.u;
+        width: (13 + 2 * root.focus-t) * root.u;
+        height: self.width;
+        source: root.focus-t < 0.5 ? @image-url("../../assets/badges/running-dot-rest.svg")
+            : @image-url("../../assets/badges/running-dot-focus.svg");
+        image-fit: fill;
+    }
+    if root.data.favorite: Image {
+        // 42 px at inset 20 (rest), 48 px at inset 24 (focused).
+        width: (21 + 3 * root.focus-t) * root.u;
+        height: self.width;
+        x: root.bx + root.body-w - (10 + 2 * root.focus-t) * root.u - self.width;
+        y: root.by + (10 + 2 * root.focus-t) * root.u;
+        source: root.focus-t < 0.5 ? @image-url("../../assets/badges/favorite-rest.svg")
+            : @image-url("../../assets/badges/favorite-focus.svg");
+        image-fit: fill;
     }
 
     TouchArea {

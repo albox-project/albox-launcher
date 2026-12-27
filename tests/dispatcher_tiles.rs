@@ -19,7 +19,7 @@ impl Platform for TestPlatform {
 use serde_json::json;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::mpsc::{self, Receiver};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn receive(sock: &UnixStream) -> Message {
     recv_message(
@@ -33,10 +33,10 @@ fn receive(sock: &UnixStream) -> Message {
 fn reply(sock: &UnixStream, request: &Message, payload: serde_json::Value) {
     let mut message = Message::new(Kind::Reply, request.id, &request.op, payload);
     message.from = Some(
-        if request.op == "hello" {
-            "com.albox.ipc-broker"
-        } else {
-            "com.albox.system.dispatcher"
+        match request.op.as_str() {
+            "hello" => "com.albox.ipc-broker",
+            "get" | "set" => "com.albox.system.registry",
+            _ => "com.albox.system.dispatcher",
         }
         .into(),
     );
@@ -52,11 +52,46 @@ fn reply(sock: &UnixStream, request: &Message, payload: serde_json::Value) {
 fn next(rx: &Receiver<Update>) -> Update {
     rx.recv_timeout(Duration::from_secs(4)).unwrap()
 }
+fn refuse(sock: &UnixStream, request: &Message, from: &str, code: &str) {
+    let mut error = Message::new(
+        Kind::Error,
+        request.id,
+        &request.op,
+        json!({"code":code,"message":"denied"}),
+    );
+    error.from = Some(from.into());
+    send_message(
+        sock,
+        error,
+        MAX_REPLY_LEN,
+        None,
+        Deadline::after(Duration::from_secs(2)),
+    )
+    .unwrap();
+}
+/// The favourites read of a new connection.
+fn favorites_get(sock: &UnixStream, value: Option<&str>) {
+    let get = receive(sock);
+    assert_eq!(get.op, "get");
+    assert_eq!(get.to.as_deref(), Some("com.albox.system.registry"));
+    assert_eq!(get.payload, json!({"key":"launcher.apps.favorites"}));
+    match value {
+        Some(value) => reply(sock, &get, json!({ "value": value })),
+        None => refuse(sock, &get, "com.albox.system.registry", "unknown_key"),
+    }
+}
 fn handshake(sock: &UnixStream, seq: u64) {
+    hello(sock);
+    favorites_get(sock, Some("com.albox.app.first"));
+    catalog(sock, seq);
+}
+fn hello(sock: &UnixStream) {
     let hello = receive(sock);
     assert_eq!(hello.op, "hello");
     assert_eq!(hello.payload, json!({"id":"com.albox.app.launcher"}));
     reply(sock, &hello, json!({}));
+}
+fn catalog(sock: &UnixStream, seq: u64) {
     let snapshot = receive(sock);
     assert_eq!(snapshot.op, "snapshot");
     assert_eq!(snapshot.payload, json!({}));
@@ -84,30 +119,24 @@ fn fake_broker_controls_failure_reconnect_and_gap() {
     let server = std::thread::spawn(move || {
         let (sock, _) = listener.accept().unwrap();
         handshake(&sock, 0);
-        for (op, ok) in [("launch", true), ("activate", true), ("stop", false)] {
+        for (op, ok) in [("launch", true), ("stop", false)] {
             let request = receive(&sock);
             assert_eq!(request.op, op);
             assert_eq!(request.payload, json!({"id":"com.albox.app.second"}));
             if ok {
                 reply(&sock, &request, json!({"id":"com.albox.app.second"}));
             } else {
-                let mut error = Message::new(
-                    Kind::Error,
-                    request.id,
-                    op,
-                    json!({"code":"refused","message":"denied"}),
-                );
-                error.from = Some("com.albox.system.dispatcher".into());
-                send_message(
-                    &sock,
-                    error,
-                    MAX_REPLY_LEN,
-                    None,
-                    Deadline::after(Duration::from_secs(2)),
-                )
-                .unwrap();
+                refuse(&sock, &request, "com.albox.system.dispatcher", "refused");
             }
         }
+        let set = receive(&sock);
+        assert_eq!(set.op, "set");
+        assert_eq!(set.to.as_deref(), Some("com.albox.system.registry"));
+        assert_eq!(
+            set.payload,
+            json!({"key":"launcher.apps.favorites","value":"com.albox.app.first,com.albox.app.second"})
+        );
+        reply(&sock, &set, json!({}));
         let mut forged = Message::new(
             Kind::Event,
             0,
@@ -193,6 +222,13 @@ fn fake_broker_controls_failure_reconnect_and_gap() {
     let commands = dispatcher::spawn(socket, move |u| {
         tx.send(u).unwrap();
     });
+    let Update::Favorites { ids, saved } = next(&rx) else {
+        panic!("the favourites come before the first snapshot")
+    };
+    assert_eq!(
+        (ids, saved),
+        (vec!["com.albox.app.first".to_string()], true)
+    );
     let Update::Snapshot { tiles, running } = next(&rx) else {
         panic!("missing catalog")
     };
@@ -224,15 +260,7 @@ fn fake_broker_controls_failure_reconnect_and_gap() {
     window.dispatch_event(WindowEvent::KeyReleased {
         text: Key::Return.into(),
     });
-    for (index, op, ok) in [
-        (0, Operation::Launch, true),
-        (1, Operation::Activate, true),
-        (2, Operation::Stop, false),
-    ] {
-        if index != 0 {
-            ui.invoke_tile_context_menu(1);
-            ui.invoke_menu_clicked(index);
-        }
+    let control = |op: Operation, ok: bool| {
         let result = next(&rx);
         let Update::Result {
             op: result_op,
@@ -254,7 +282,25 @@ fn fake_broker_controls_failure_reconnect_and_gap() {
                 ok: result_ok,
             },
         );
-    }
+    };
+    control(Operation::Launch, true);
+    handles.apply(
+        &ui,
+        Update::Running([tiles[1].id.clone()].into_iter().collect()),
+    );
+    ui.invoke_side_menu_clicked(1);
+    ui.invoke_tile_context_menu(1);
+    ui.invoke_menu_clicked(2);
+    control(Operation::Stop, false);
+    ui.invoke_tile_context_menu(1);
+    ui.invoke_menu_clicked(1);
+    let Update::Favorites { ids, saved } = next(&rx) else {
+        panic!("missing saved favourites")
+    };
+    assert_eq!(
+        (ids.join(","), saved),
+        ("com.albox.app.first,com.albox.app.second".to_string(), true)
+    );
     println!("SECOND_APP_TILE PASS");
     let Update::Running(running) = next(&rx) else {
         panic!("missing contiguous replay")
@@ -269,8 +315,273 @@ fn fake_broker_controls_failure_reconnect_and_gap() {
         ["org.example.vendor"]
     );
     assert!(matches!(next(&rx), Update::Unavailable));
+    assert!(matches!(next(&rx), Update::Favorites { saved: true, .. }));
     assert!(matches!(next(&rx), Update::Snapshot { .. }));
     server.join().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
     println!("LAUNCHER_DISPATCHER_ONLY PASS");
+}
+
+/// One launcher connection to a fake broker on a new socket.
+fn serve(
+    name: &str,
+    server: impl FnOnce(&UnixStream) + Send + 'static,
+) -> (
+    mpsc::SyncSender<dispatcher::Command>,
+    Receiver<Update>,
+    std::thread::JoinHandle<()>,
+) {
+    launcher(name, |listener| server(&listener.accept().unwrap().0))
+}
+
+#[test]
+fn favorites_survive_a_restart_and_a_missing_registry_and_stop_may_take_long() {
+    let command = |op| dispatcher::Command {
+        op,
+        id: "com.albox.app.second".into(),
+    };
+    let favorites = |rx: &Receiver<Update>| match next(rx) {
+        Update::Favorites { ids, saved } => (ids.join(","), saved),
+        other => panic!("no favourites: {other:?}"),
+    };
+    let answer = |sock: &UnixStream, op: &str| {
+        let request = receive(sock);
+        assert_eq!(request.op, op);
+        reply(sock, &request, json!({"id":"com.albox.app.second"}));
+    };
+
+    // No key in the registry: the favourites last for the session.
+    let (commands, rx, server) = serve("nokey", move |sock| {
+        hello(sock);
+        favorites_get(sock, None);
+        catalog(sock, 0);
+        // Still no key: read again, and nothing is saved.
+        favorites_get(sock, None);
+        answer(sock, "launch");
+        // Longer than every other request waits.
+        let stop = receive(sock);
+        assert_eq!(stop.op, "stop");
+        std::thread::sleep(Duration::from_millis(1000));
+        reply(sock, &stop, json!({"id":"com.albox.app.second"}));
+        answer(sock, "launch");
+    });
+    assert_eq!(favorites(&rx), (String::new(), false));
+    assert!(matches!(next(&rx), Update::Snapshot { .. }));
+    commands.send(command(Operation::AddFavorite)).unwrap();
+    assert_eq!(favorites(&rx), ("com.albox.app.second".into(), false));
+    for op in [Operation::Launch, Operation::Stop, Operation::Launch] {
+        commands.send(command(op)).unwrap();
+        let result = next(&rx);
+        assert!(
+            matches!(result, Update::Result { ok: true, op: got, .. } if got == op),
+            "{result:?}"
+        );
+    }
+    server.join().unwrap();
+
+    // A save, then a new launcher reads what was stored.
+    let stored = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let keep = stored.clone();
+    let (commands, rx, server) = serve("save", move |sock| {
+        handshake(sock, 0);
+        let set = receive(sock);
+        *keep.lock().unwrap() = set.payload["value"].as_str().unwrap().into();
+        reply(sock, &set, json!({}));
+    });
+    assert_eq!(favorites(&rx), ("com.albox.app.first".into(), true));
+    assert!(matches!(next(&rx), Update::Snapshot { .. }));
+    commands.send(command(Operation::AddFavorite)).unwrap();
+    let both = "com.albox.app.first,com.albox.app.second";
+    assert_eq!(favorites(&rx), (both.into(), true));
+    server.join().unwrap();
+    let value = stored.lock().unwrap().clone();
+    let (_commands, rx, server) = serve("restart", move |sock| {
+        hello(sock);
+        favorites_get(sock, Some(&value));
+        catalog(sock, 0);
+    });
+    assert_eq!(favorites(&rx), (both.into(), true));
+    server.join().unwrap();
+}
+
+/// A listening fake broker and the launcher's dispatcher thread on it.
+fn launcher(
+    name: &str,
+    server: impl FnOnce(UnixListener) + Send + 'static,
+) -> (
+    mpsc::SyncSender<dispatcher::Command>,
+    Receiver<Update>,
+    std::thread::JoinHandle<()>,
+) {
+    let dir = std::env::temp_dir().join(format!("albox-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let socket = dir.join("broker.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let server = std::thread::spawn(move || {
+        server(listener);
+        std::fs::remove_dir_all(dir).unwrap();
+    });
+    let (tx, rx) = mpsc::channel();
+    let commands = dispatcher::spawn(socket, move |u| {
+        let _ = tx.send(u);
+    });
+    (commands, rx, server)
+}
+fn pick(commands: &mpsc::SyncSender<dispatcher::Command>, op: Operation, id: &str) {
+    commands
+        .send(dispatcher::Command { op, id: id.into() })
+        .unwrap();
+}
+/// The next favourites update, snapshots and the like skipped.
+fn next_favorites(rx: &Receiver<Update>) -> (String, bool) {
+    // A lost server makes the launcher report `Unavailable` for ever.
+    let end = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < end {
+        if let Update::Favorites { ids, saved } = next(rx) {
+            return (ids.join(","), saved);
+        }
+    }
+    panic!("no favourites update");
+}
+fn stored(sock: &UnixStream, value: &str) {
+    let set = receive(sock);
+    assert_eq!(set.op, "set");
+    assert_eq!(set.payload["value"], json!(value));
+    reply(sock, &set, json!({}));
+}
+fn not_up(sock: &UnixStream) {
+    let get = receive(sock);
+    assert_eq!(get.op, "get");
+    refuse(sock, &get, "com.albox.ipc-broker", "target_unavailable");
+}
+
+const FIRST: &str = "com.albox.app.first";
+const SECOND: &str = "com.albox.app.second";
+const BOTH: &str = "com.albox.app.first,com.albox.app.second";
+
+/// A failed read at connect must not let the next save erase the stored list.
+#[test]
+fn a_save_after_a_failed_read_keeps_the_stored_favourites() {
+    let (commands, rx, server) = launcher("late", |listener| {
+        // An earlier connection had read the list; this one's read fails.
+        let (sock, _) = listener.accept().unwrap();
+        handshake(&sock, 0);
+        drop(sock);
+        let (sock, _) = listener.accept().unwrap();
+        hello(&sock);
+        not_up(&sock);
+        catalog(&sock, 0);
+        // The registry is up when the first pick is saved, and holds `first`.
+        favorites_get(&sock, Some(FIRST));
+        stored(&sock, BOTH);
+    });
+    assert_eq!(next_favorites(&rx), (FIRST.into(), true));
+    assert_eq!(next_favorites(&rx), (FIRST.into(), false));
+    pick(&commands, Operation::AddFavorite, SECOND);
+    assert_eq!(next_favorites(&rx), (BOTH.into(), true));
+    server.join().unwrap();
+}
+
+/// A pick made while the registry does not answer is kept and saved later, over
+/// what is stored.
+#[test]
+fn an_unsaved_pick_is_saved_over_the_stored_list() {
+    let (commands, rx, server) = launcher("unsaved", |listener| {
+        let (sock, _) = listener.accept().unwrap();
+        hello(&sock);
+        not_up(&sock);
+        catalog(&sock, 0);
+        not_up(&sock);
+        // Nothing is saved without a read: the launch is the next request.
+        let request = receive(&sock);
+        assert_eq!(request.op, "launch");
+        reply(&sock, &request, json!({ "id": SECOND }));
+        drop(sock);
+        let (sock, _) = listener.accept().unwrap();
+        hello(&sock);
+        favorites_get(&sock, Some(FIRST));
+        stored(&sock, BOTH);
+        catalog(&sock, 0);
+    });
+    assert_eq!(next_favorites(&rx), (String::new(), false));
+    pick(&commands, Operation::AddFavorite, SECOND);
+    assert_eq!(next_favorites(&rx), (SECOND.into(), false));
+    pick(&commands, Operation::Launch, SECOND);
+    assert_eq!(next_favorites(&rx), (BOTH.into(), true));
+    server.join().unwrap();
+}
+
+/// A save cut off by the connection, and a pick made while disconnected.
+#[test]
+fn picks_at_a_reconnect_are_not_lost() {
+    let third = "com.albox.app.third";
+    let all = format!("{BOTH},{third}");
+    let (go, wait) = mpsc::channel::<()>();
+    let expected = all.clone();
+    let (commands, rx, server) = launcher("cut", move |listener| {
+        let (sock, _) = listener.accept().unwrap();
+        handshake(&sock, 0);
+        assert_eq!(receive(&sock).op, "set");
+        drop(sock);
+        wait.recv().unwrap();
+        let (sock, _) = listener.accept().unwrap();
+        hello(&sock);
+        favorites_get(&sock, Some(FIRST));
+        stored(&sock, BOTH);
+        catalog(&sock, 0);
+        stored(&sock, &expected);
+    });
+    assert_eq!(next_favorites(&rx), (FIRST.into(), true));
+    pick(&commands, Operation::AddFavorite, SECOND);
+    assert_eq!(next_favorites(&rx), (BOTH.into(), false));
+    pick(&commands, Operation::AddFavorite, third);
+    go.send(()).unwrap();
+    assert_eq!(next_favorites(&rx), (BOTH.into(), true));
+    assert_eq!(next_favorites(&rx), (all, true));
+    server.join().unwrap();
+}
+
+/// Without a registry the session's favourites outlive a reconnect.
+#[test]
+fn session_favourites_outlive_a_reconnect() {
+    let (commands, rx, server) = launcher("session", |listener| {
+        let (sock, _) = listener.accept().unwrap();
+        hello(&sock);
+        favorites_get(&sock, None);
+        catalog(&sock, 0);
+        favorites_get(&sock, None);
+        drop(sock);
+        let (sock, _) = listener.accept().unwrap();
+        hello(&sock);
+        favorites_get(&sock, None);
+        catalog(&sock, 0);
+    });
+    assert_eq!(next_favorites(&rx), (String::new(), false));
+    pick(&commands, Operation::AddFavorite, SECOND);
+    assert_eq!(next_favorites(&rx), (SECOND.into(), false));
+    assert_eq!(next_favorites(&rx), (SECOND.into(), false));
+    server.join().unwrap();
+}
+
+/// Only well-formed ids are read, and a list too long for one request is not sent.
+#[test]
+fn the_stored_list_is_validated_and_capped() {
+    let long: Vec<String> = (0..150).map(|i| format!("com.albox.app.a{i:08}")).collect();
+    let value = format!("{},,no such id,{}", long.join(","), long[0]);
+    let (commands, rx, server) = launcher("cap", move |listener| {
+        let (sock, _) = listener.accept().unwrap();
+        hello(&sock);
+        favorites_get(&sock, Some(&value));
+        catalog(&sock, 0);
+        // No `set`: the launch is the next request.
+        let request = receive(&sock);
+        assert_eq!(request.op, "launch");
+        reply(&sock, &request, json!({ "id": SECOND }));
+    });
+    assert_eq!(next_favorites(&rx), (long.join(","), true));
+    pick(&commands, Operation::AddFavorite, SECOND);
+    assert!(!next_favorites(&rx).1);
+    pick(&commands, Operation::Launch, SECOND);
+    server.join().unwrap();
 }

@@ -108,13 +108,21 @@ pub enum GridSlot {
 }
 
 impl GridSlot {
-    /// Catalogue index of the focused app.
+    /// Catalogue index of the focused app; `quick` is the Quick access order.
     #[must_use]
-    pub const fn app(self) -> usize {
+    pub fn app(self, quick: &[usize]) -> usize {
         match self {
-            Self::Quick(i) | Self::All(i) => i,
+            Self::Quick(k) => quick.get(k).copied().unwrap_or(0),
+            Self::All(i) => i,
         }
     }
+}
+
+/// Quick access: favourites first, then the other apps, each in catalogue order, at most six.
+#[must_use]
+pub fn quick_order(favorite: &[bool]) -> Vec<usize> {
+    let (fav, other): (Vec<usize>, Vec<usize>) = (0..favorite.len()).partition(|&i| favorite[i]);
+    fav.into_iter().chain(other).take(COLUMNS).collect()
 }
 
 /// Result of one arrow key in the grid.
@@ -124,16 +132,20 @@ pub enum GridMove {
     MenuButton,
 }
 
-/// Move across Quick access (the first six apps) and All apps.
+/// Move across Quick access (`quick` slots) and All apps (`count` apps).
 #[must_use]
-pub fn grid_slot_focus(slot: GridSlot, count: usize, direction: Direction) -> GridMove {
+pub fn grid_slot_focus(
+    slot: GridSlot,
+    quick: usize,
+    count: usize,
+    direction: Direction,
+) -> GridMove {
     if count == 0 {
         return match direction {
             Direction::Up => GridMove::MenuButton,
             _ => GridMove::Slot(slot),
         };
     }
-    let quick = count.min(COLUMNS);
     match slot {
         GridSlot::Quick(k) => {
             let k = k.min(quick - 1);
@@ -184,6 +196,18 @@ mod tests {
     }
 
     #[test]
+    fn quick_order_puts_favourites_first() {
+        assert_eq!(quick_order(&[]), Vec::<usize>::new());
+        assert_eq!(quick_order(&[false; 8]), [0, 1, 2, 3, 4, 5]);
+        let mut favorite = [false; 8];
+        (favorite[3], favorite[7]) = (true, true);
+        assert_eq!(quick_order(&favorite), [3, 7, 0, 1, 2, 4]);
+        assert_eq!(quick_order(&[true; 4]), [0, 1, 2, 3]);
+        assert_eq!(GridSlot::Quick(1).app(&[3, 7, 0]), 7);
+        assert_eq!(GridSlot::All(5).app(&[]), 5);
+    }
+
+    #[test]
     fn default_focus_order() {
         assert_eq!(default_focus(1, true), DefaultFocus::FirstApp);
         assert_eq!(default_focus(0, true), DefaultFocus::Widget);
@@ -209,7 +233,7 @@ mod tests {
     fn quick_access_clamps_and_links_to_all_apps() {
         use GridMove::{MenuButton, Slot};
         use GridSlot::{All, Quick};
-        let go = grid_slot_focus;
+        let go = |slot, count: usize, dir| grid_slot_focus(slot, count.min(COLUMNS), count, dir);
         assert_eq!(go(Quick(0), 20, Direction::Left), Slot(Quick(0)));
         assert_eq!(go(Quick(5), 20, Direction::Right), Slot(Quick(5)));
         assert_eq!(go(Quick(2), 4, Direction::Right), Slot(Quick(3)));
@@ -225,11 +249,11 @@ mod tests {
     fn empty_grid_only_reaches_the_menu_button() {
         let slot = GridSlot::Quick(0);
         assert_eq!(
-            grid_slot_focus(slot, 0, Direction::Up),
+            grid_slot_focus(slot, 0, 0, Direction::Up),
             GridMove::MenuButton
         );
         assert_eq!(
-            grid_slot_focus(slot, 0, Direction::Down),
+            grid_slot_focus(slot, 0, 0, Direction::Down),
             GridMove::Slot(slot)
         );
     }

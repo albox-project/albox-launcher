@@ -36,15 +36,21 @@ Host builds use femtovg and software, no Skia. Do not set
 The layout follows the 4K Penpot design at half scale on a 1920x1080 canvas.
 
 Home shows the menu button, the status pill, the media widget, two empty widget
-slots, and the `Quick access` heading over a row of the first six apps. The
+slots, and the `Quick access` heading over a row of six apps: favourites first, then
+the others. The
 grid (menu, then `Apps`) shows that same row above `All apps`, six columns and
 three visible rows. Between the two the widgets fade out, the row and its
 heading move up and `All apps` slides in from below; Back runs it in reverse.
 The timings are in `Motion` in `ui/theme.slint`.
 
 Arrow keys or a D-pad move the focus and Enter/OK launches the focused app.
-Hold Enter/OK or right-click for the context menu (`Start`, `Activate`, `Stop`,
-`Status`), `M` or the Menu key opens the side menu, and Escape/Backspace goes back.
+`M` or the Menu key opens the side menu, and Escape/Backspace goes back.
+In the grid, holding Enter/OK or a right-click opens the action menu of an app:
+`Start`, `Add to favorite` or `Remove from favorite`, and `Stop`. Home has no
+such menu. Cards show a green dot while their app runs and a star when it is a
+favourite. Favourites are kept in the registry key `launcher.apps.favorites`,
+declared in `data/launcher-preference.toml`; while the registry refuses it they
+last until the launcher exits.
 Left/Right stop at the ends of a row. The default focus is the first app, without
 apps the media widget, without a widget the menu button; the Home key and the
 menu's `Home` item return to Home with that focus.

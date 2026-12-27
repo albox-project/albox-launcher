@@ -5,13 +5,17 @@ import { RoundButton } from "components/round_button.slint";
 import { StatusBar } from "components/status_bar.slint";
 import { MediaWidget, EmptyWidgetSlot } from "components/widget_card.slint";
 import { SideMenu } from "components/side_menu.slint";
-import { ContextMenu } from "components/context_menu.slint";
+import { ActionMenu } from "components/action_menu.slint";
 
 export { TileView }
 
 export component MainWindow inherits Window {
     default-font-family: "Plus Jakarta Sans";
     in property <[TileView]> tiles;
+    // Catalogue indices of the Quick access apps, in slot order.
+    in property <[int]> quick-apps: [];
+    // Grid only: the focused Quick access slot, -1 in All apps.
+    in-out property <int> quick-slot: -1;
     in-out property <int> focused-index: 0;
     in property <string> clock-text: "9:41";
     in property <string> date-text: "Sat 26 Dec";
@@ -151,8 +155,23 @@ export component MainWindow inherits Window {
     callback side-menu-clicked(int);
     callback widget-ok();
     callback quick-hovered(int);
+    callback quick-clicked(int);
     callback quick-context-menu(int);
     callback key-debug(string);
+
+    // The action menu of a grid card, and where it goes (values in u).
+    out property <bool> menu-open: root.menu-items.length > 0 && !root.side-menu-open;
+    out property <int> owner-column: root.quick-focused ? root.quick-slot : mod(root.focused-index, 6);
+    out property <length> owner-x: root.row-x + root.owner-column * root.tile-pitch;
+    out property <length> owner-y: root.quick-focused ? root.quick-y : root.tile-y(root.focused-index);
+    property <length> menu-below-y: root.owner-y - 14 * root.u + root.focused-tile-height + 8 * root.u;
+    out property <bool> action-menu-above: root.menu-below-y + 168 * root.u > root.canvas-y + (1080 - 44) * root.u;
+    // Left edge of the focused card; the last column aligns the right edges.
+    out property <length> action-menu-x: root.owner-x - 24 * root.u
+        + (root.owner-column == 5 ? root.focused-tile-width - 240 * root.u : 0px);
+    out property <length> action-menu-y: root.action-menu-above
+        ? root.owner-y - 14 * root.u - 8 * root.u - 168 * root.u
+        : root.menu-below-y;
 
     function toggle-side-menu() {
         key-handler.cancel-tile-return();
@@ -177,6 +196,16 @@ export component MainWindow inherits Window {
                 root.ok-canceled();
             }
         }
+        // Forget an OK press whose release may never arrive.
+        function reset-ok() {
+            self.cancel-tile-return();
+            self.return-owned-by-menu = false;
+            self.return-owned-by-tile = false;
+            root.pressed = false;
+        }
+        changed has-focus => {
+            if !self.has-focus { self.reset-ok(); }
+        }
         key-pressed(event) => {
             if event.text == "m" || event.text == "M" || event.text == Key.Menu {
                 if !event.repeat { root.toggle-side-menu(); }
@@ -184,7 +213,7 @@ export component MainWindow inherits Window {
             }
             if event.text == Key.Home {
                 if !event.repeat {
-                    self.cancel-tile-return();
+                    self.reset-ok();
                     root.go-home();
                 }
                 return accept;
@@ -332,7 +361,7 @@ export component MainWindow inherits Window {
                 // Grid rest shadows at their settled place, cached in the moving copy's
                 // wallpaper layer. Read only grid-settled, the scroll row, the catalogue
                 // and geometry here: never grid-t, all-shift, quick-y, widget-alpha or focus.
-                for k in min(6, root.tiles.length): TileRestShadow {
+                for k in root.quick-apps.length: TileRestShadow {
                     visible: moving && root.grid-settled && Elevation.still;
                     u: root.u;
                     tile-x: root.row-x + k * root.tile-pitch;
@@ -362,14 +391,14 @@ export component MainWindow inherits Window {
                 target-height: 636 * root.u;
             }
             // Rest shadows of the Home row, still.
-            for k in min(6, root.tiles.length): TileRestShadow {
+            for k in root.quick-apps.length: TileRestShadow {
                 visible: !moving && Elevation.still;
                 u: root.u;
                 tile-x: root.row-x + k * root.tile-pitch;
                 tile-y: root.row-y;
             }
             // Rest shadows of the travelling row, drawn per frame.
-            for k in min(6, root.tiles.length): TileRestShadow {
+            for k in root.quick-apps.length: TileRestShadow {
                 visible: moving && Elevation.live && root.grid-t > 0 && !root.grid-settled;
                 u: root.u;
                 tile-x: root.row-x + k * root.tile-pitch;
@@ -480,21 +509,21 @@ export component MainWindow inherits Window {
         height: root.height;
 
         // Quick access: one row, on Home and in the grid; it travels between the two places.
-        for k in min(6, root.tiles.length): AppTile {
+        for app[k] in root.quick-apps: AppTile {
             z: self.focus-t;
             x: root.row-x + k * root.tile-pitch;
             y: root.quick-y;
-            data: root.tiles[k];
+            data: root.tiles[app];
             u: root.u;
             grid-mix: root.quick-p;
-            focused: (root.focus-zone == 3 || root.focus-zone == 4) && root.focused-index == k;
-            hovered => { if root.grid-view { root.quick-hovered(k); } else { root.tile-hovered(k); } }
+            focused: (root.focus-zone == 3 || root.focus-zone == 4) && root.focused-index == app;
+            hovered => { root.quick-hovered(k); }
             clicked => {
                 if root.grid-view { root.quick-focused = true; }
-                root.tile-clicked(k);
+                root.quick-clicked(k);
             }
             scrolled(delta) => { root.tile-scrolled(delta); }
-            context-menu => { if root.grid-view { root.quick-context-menu(k); } else { root.tile-context-menu(k); } }
+            context-menu => { root.quick-context-menu(k); }
         }
 
         // All apps
@@ -574,6 +603,43 @@ export component MainWindow inherits Window {
         }
     }
 
+    // Action menu layers: scrim, a bright copy of the owner card, the popup.
+    if root.menu-open: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: #0b0e147a;
+        TouchArea {
+            scroll-event(event) => { accept }
+        }
+    }
+    if root.menu-open: AppTile {
+        x: root.owner-x;
+        y: root.owner-y;
+        data: root.tiles[root.focused-index];
+        u: root.u;
+        grid-mix: 1;
+        focused: true;
+    }
+    if root.menu-open && Elevation.live: Image {
+        x: root.action-menu-x - 36 * root.u;
+        y: root.action-menu-y - 26 * root.u;
+        width: 312 * root.u;
+        height: 240 * root.u;
+        source: @image-url("../assets/shadows/action-menu.png");
+        image-fit: fill;
+    }
+    if root.menu-open: ActionMenu {
+        x: root.action-menu-x;
+        y: root.action-menu-y;
+        u: root.u;
+        items: root.menu-items;
+        selected: root.menu-selected;
+        item-hovered(index) => { root.menu-hovered(index); }
+        item-clicked(index) => { root.menu-clicked(index); }
+    }
+
     if root.toast != "": Rectangle {
         x: root.canvas-x + 140 * root.u;
         y: root.canvas-y + 44 * root.u;
@@ -591,20 +657,6 @@ export component MainWindow inherits Window {
             font-size: 18 * root.u;
             vertical-alignment: center;
         }
-    }
-
-    if root.menu-items.length > 0 && !root.side-menu-open: ContextMenu {
-        x: root.row-x + mod(root.focused-index, 6) * root.tile-pitch;
-        y: !root.grid-view ? root.row-y - 244 * root.u
-            : root.quick-focused ? root.grid-quick-y + root.row-height + 20 * root.u
-            : (floor(root.focused-index / 6) - root.grid-scroll-row) < 2
-            ? root.tile-y(root.focused-index) + root.row-height + 20 * root.u
-            : root.tile-y(root.focused-index) - 244 * root.u;
-        u: root.u;
-        items: root.menu-items;
-        selected: root.menu-selected;
-        item-hovered(index) => { root.menu-hovered(index); }
-        item-clicked(index) => { root.menu-clicked(index); }
     }
 
     if root.side-menu-open: TouchArea {

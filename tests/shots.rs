@@ -103,6 +103,55 @@ fn shots() {
     k(Key::DownArrow);
     adv(400);
     shot(&w, "9-grid-row2");
+    // Badges and the action menu: favourites A and B, running A and C.
+    let ids = |l: &str| -> Vec<String> { l.chars().map(|c| format!("com.x.{c}")).collect() };
+    h.apply(
+        &ui,
+        Update::Favorites {
+            ids: ids("AB"),
+            saved: true,
+        },
+    );
+    h.apply(&ui, Update::Running(ids("AC").into_iter().collect()));
+    k(Key::Home);
+    adv(600);
+    shot(&w, "14-home-badges");
+    ui.invoke_side_menu_clicked(1);
+    adv(600);
+    let menu = |name: &str| {
+        adv(400);
+        w.dispatch_event(WindowEvent::KeyPressed {
+            text: Key::Return.into(),
+        });
+        adv(controller::HOLD_MS + 1);
+        shot(&w, name);
+        w.dispatch_event(WindowEvent::KeyReleased {
+            text: Key::Return.into(),
+        });
+        k(Key::Escape);
+        adv(400);
+    };
+    let go = |keys: &[Key]| {
+        for &key in keys {
+            k(key);
+            adv(400);
+        }
+    };
+    ui.invoke_quick_hovered(0);
+    menu("10-menu-quick-favorite");
+    go(&[Key::DownArrow, Key::DownArrow]);
+    menu("11-menu-all-apps");
+    go(&[Key::DownArrow]);
+    menu("12-menu-bottom-row-flip");
+    go(&[
+        Key::RightArrow,
+        Key::RightArrow,
+        Key::RightArrow,
+        Key::RightArrow,
+        Key::RightArrow,
+    ]);
+    menu("13-menu-last-column");
+
     // App B focused on a non-16:9 window, for the ring seam check.
     k(Key::Home);
     adv(600);

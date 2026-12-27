@@ -47,6 +47,7 @@ fn six_tiles_render_with_center_scale_focus_without_resize_animation() {
         })
         .collect();
     ui.set_tiles(Rc::new(slint::VecModel::from(tiles)).into());
+    ui.set_quick_apps(Rc::new(slint::VecModel::from(vec![0, 1, 2, 3, 4, 5])).into());
     for (w, h) in [(1280usize, 720usize), (1920, 1080)] {
         window.set_size(slint::PhysicalSize::new(w as u32, h as u32));
         assert!(

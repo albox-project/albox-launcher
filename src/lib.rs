@@ -32,5 +32,7 @@ pub fn tile_view(tile: &model::Tile) -> TileView {
         color,
         image,
         has_icon_image,
+        running: false,
+        favorite: false,
     }
 }

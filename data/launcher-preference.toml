@@ -1,0 +1,8 @@
+["apps.favorites"]
+type = "string"
+default = ""
+persistence = "persistent"
+read = "private"
+read_access = ["com.albox.app.launcher"]
+write = ["com.albox.app.launcher"]
+allowed = { pattern = '^[A-Za-z0-9._,-]*$' }

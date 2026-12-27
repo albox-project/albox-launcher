@@ -47,6 +47,8 @@ fn home_sized_after(delay: u64) -> (Rc<MinimalSoftwareWindow>, MainWindow) {
             ..Default::default()
         })
         .collect();
+    let quick: Vec<i32> = (0..tiles.len().min(6)).map(|i| i as i32).collect();
+    ui.set_quick_apps(ModelRc::new(VecModel::from(quick)));
     ui.set_tiles(ModelRc::new(VecModel::from(tiles)));
     advance(delay);
     window.set_size(slint::PhysicalSize::new(WIDTH, HEIGHT));

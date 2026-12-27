@@ -449,9 +449,8 @@ fn albox_4k_six_column_layout_and_navigation() {
     assert_eq!(cmd.id, "com.albox.app.a");
 
     ui.invoke_tile_context_menu(0);
-    assert_eq!(ui.get_menu_items().row_count(), 4);
-    ui.invoke_menu_clicked(3);
-    assert!(ui.get_toast().contains("Running"));
+    assert_eq!(ui.get_menu_items().row_count(), 3);
+    press(&window, Key::Escape);
 
     press(&window, Key::Escape);
     assert!(!ui.get_grid_view());
@@ -777,6 +776,7 @@ fn drawn_area(mask: &str) -> f32 {
         "tile-rest" => ring(152.0, 93.0, 136.0, 77.0, 6.0),
         "drawer-row-focus" => 4.0 * 210.0 * 44.0,
         "scroll-pill" => 4.0 * 46.0 * 35.0,
+        "action-menu" => 4.0 * 156.0 * 120.0,
         _ => unreachable!("{mask}"),
     }
 }
@@ -866,6 +866,19 @@ fn live_shadow_pixels_stay_under_the_cap() {
         "grid_quick_move",
         &["tile-grid-focus", "tile-grid-focus", "scroll-pill"],
     );
+
+    // The menu on All apps 0: the card, its bright copy and the popup.
+    app.tap(Key::LeftArrow);
+    app.tap(Key::DownArrow);
+    rest();
+    press(&app.window, Key::Return);
+    advance(controller::HOLD_MS + 1);
+    release(&app.window, Key::Return);
+    assert_eq!(app.menu_rows(), 3);
+    measure(
+        "action_menu_open",
+        &["tile-grid-focus", "tile-grid-focus", "action-menu"],
+    );
 }
 
 /// Alpha plane of a committed mask.
@@ -902,6 +915,7 @@ fn shadow_masks_match_their_spec() {
         ("status-rest.png", (129, 51), (64, 23), 0.34),
         ("drawer-row-focus.png", (210, 44), (105, 20), 0.36),
         ("tile-rest.png", (152, 93), (76, 44), 0.24),
+        ("action-menu.png", (156, 120), (78, 55), 0.56),
     ];
     for (name, size, (x, y), expected) in deep {
         let (w, h, alpha) = mask(name);
@@ -1290,15 +1304,17 @@ fn return_is_owned_and_a_hold_opens_the_menu() {
     assert_eq!(app.menu_rows(), 0);
     ui.set_mode(0);
 
-    // Long press opens the menu; neither repeat nor release launches.
+    // Long press opens the menu in the grid; neither repeat nor release launches.
+    app.open_grid_by_keys();
+    settle();
     press(&app.window, Key::Return);
     advance(hold + 1);
-    assert_eq!(app.menu_rows(), 4);
+    assert_eq!(app.menu_rows(), 3);
     repeat(&app.window, Key::Return);
     release(&app.window, Key::Return);
-    assert_eq!((app.menu_rows(), app.launched()), (4, None));
+    assert_eq!((app.menu_rows(), app.launched()), (3, None));
     repeat(&app.window, Key::Return);
-    assert_eq!((app.menu_rows(), app.launched()), (4, None));
+    assert_eq!((app.menu_rows(), app.launched()), (3, None));
     app.key(Key::Escape);
     assert_eq!(app.menu_rows(), 0);
 
@@ -1312,6 +1328,8 @@ fn return_is_owned_and_a_hold_opens_the_menu() {
     let others = [Key::Home, Key::Menu, Key::Escape];
     for k in arrows.into_iter().chain(others) {
         app.key(Key::Home);
+        app.open_grid_by_keys();
+        settle();
         press(&app.window, Key::Return);
         advance(200);
         press(&app.window, k);
@@ -1362,11 +1380,13 @@ fn snapshot_and_menu_button_click_cancel_a_hold() {
 fn context_menu_actions_and_bounds() {
     let app = start(1280, 720, 20);
     let ui = &app.ui;
+    app.open_grid_by_keys();
+    settle();
     let open = |k: usize| {
         press(&app.window, Key::Return);
         advance(controller::HOLD_MS + 1);
         release(&app.window, Key::Return);
-        assert_eq!(app.menu_rows(), 4);
+        assert_eq!(app.menu_rows(), 3);
         for _ in 0..k {
             app.key(Key::DownArrow);
         }
@@ -1375,21 +1395,20 @@ fn context_menu_actions_and_bounds() {
     };
     for (row, op) in [
         (0, Operation::Launch),
-        (1, Operation::Activate),
+        (1, Operation::AddFavorite),
         (2, Operation::Stop),
     ] {
         open(row);
         assert_eq!(app.commands.try_recv().unwrap().op, op);
         ui.set_mode(0);
     }
-    open(3);
-    assert_eq!(app.toast(), "App A: Running");
+    // App B does not run.
     app.key(Key::RightArrow);
-    open(3);
-    assert_eq!(app.toast(), "App B: Stopped");
+    open(2);
+    assert!(app.commands.try_recv().is_err());
     for close in [Key::Escape, Key::Menu] {
         ui.invoke_tile_context_menu(1);
-        assert_eq!(app.menu_rows(), 4);
+        assert_eq!(app.menu_rows(), 3);
         app.key(close);
         assert_eq!(app.menu_rows(), 0);
         if ui.get_side_menu_open() {
@@ -1398,6 +1417,7 @@ fn context_menu_actions_and_bounds() {
     }
 
     // The menu stays inside the canvas for Quick access and every visible row.
+    app.key(Key::Home);
     app.open_grid_by_keys();
     settle();
     let u = ui.get_u();
@@ -1421,7 +1441,7 @@ fn context_menu_actions_and_bounds() {
             top >= 0.0 && bottom < 1080.0 * u,
             "step {step}: {top}..{bottom}"
         );
-        assert!(bottom - top >= 200.0 * u, "step {step}: menu cut");
+        assert!(bottom - top >= 160.0 * u, "step {step}: menu cut");
         app.key(Key::DownArrow);
     }
 }
@@ -2707,12 +2727,12 @@ fn home_key_from_every_screen() {
 
     keys(&[Right, Right]);
     ui.invoke_tile_context_menu(2);
-    assert_eq!(app.menu_rows(), 4);
-    home("context menu on Home");
+    assert_eq!(app.menu_rows(), 0, "no menu on Home");
+    home("tile on Home");
 
     grid();
     ui.invoke_quick_context_menu(1);
-    assert_eq!(app.menu_rows(), 4);
+    assert_eq!(app.menu_rows(), 3);
     home("context menu in the grid");
 
     keys(&[Up, Return, Right]);

@@ -68,13 +68,17 @@ fn dispatcher_menu_and_failure_toast() {
         },
     );
     assert!(ui.get_toast().contains("Failed"));
+    ui.invoke_side_menu_clicked(1);
     ui.invoke_tile_context_menu(1);
-    assert_eq!(ui.get_menu_items().row_count(), 4);
+    assert_eq!(ui.get_menu_items().row_count(), 3);
     ui.invoke_menu_clicked(1);
-    assert_eq!(rx.try_recv().unwrap().op, Operation::Activate);
+    assert_eq!(rx.try_recv().unwrap().op, Operation::AddFavorite);
     ui.invoke_tile_context_menu(1);
     ui.invoke_menu_clicked(2);
-    assert_eq!(rx.try_recv().unwrap().op, Operation::Stop);
+    assert!(
+        rx.try_recv().is_err(),
+        "Stop of a stopped app sends nothing"
+    );
     println!("SECOND_APP_TILE PASS");
 }
 
