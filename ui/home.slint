@@ -101,19 +101,20 @@ export component MainWindow inherits Window {
 
     // Motion state: unit-less floats only so resizing never starts an animation.
     out property <float> grid-t: root.grid-view ? 1 : 0;
-    animate grid-t { duration: Motion.grid-total; easing: linear; }
+    animate grid-t { duration: Motion.slide; easing: cubic-bezier(0.22, 1, 0.36, 1); }
     // grid-t == 1 as the cached wallpaper layer reads it: set only here, so a
     // frame of the change does not redraw that layer. Nothing inside a cached
     // layer may read grid-t itself.
     property <bool> grid-settled: false;
     changed grid-t => { root.grid-settled = root.grid-t == 1; }
-    pure function phase(t: float, a: float, b: float) -> float {
-        let p = max(0, min(1, (t - a) / (b - a)));
-        p * p * (3 - 2 * p)
+    out property <float> widget-alpha: root.grid-view ? 0 : 1;
+    animate widget-alpha {
+        duration: Motion.fade;
+        delay: root.grid-view ? 0ms : Motion.fade-in-delay;
+        easing: cubic-bezier(0.22, 1, 0.36, 1);
     }
-    out property <float> widget-alpha: 1 - root.phase(root.grid-t, 0, Motion.widget-fade-end);
-    out property <float> quick-p: root.phase(root.grid-t, Motion.quick-start, Motion.quick-end);
-    out property <float> all-p: root.phase(root.grid-t, Motion.all-start, 1);
+    out property <float> quick-p: root.grid-t;
+    out property <float> all-p: root.grid-t;
     // The one Quick access row and its label, Home place to grid place.
     out property <length> quick-y: root.row-y + (root.grid-quick-y - root.row-y) * root.quick-p;
     out property <length> quick-label-y: root.canvas-y + (812 + (132 - 812) * root.quick-p) * root.u;

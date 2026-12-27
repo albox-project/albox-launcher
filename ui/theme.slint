@@ -38,17 +38,11 @@ export global Elevation {
     in-out property <bool> still: true;
 }
 
-/// Home <-> grid change. One linear clock (0 Home, 1 grid) runs for grid-total;
-/// each part moves inside its window of that clock, eased with smoothstep, so the
-/// way back is the same curve backwards. No design gives these: tune them here
-/// (a rebuild per change; the properties stay `out`).
+/// Home <-> Apps change, per docs/TRANSITIONS.md (transitions 1 and 4):
+/// slides ease-out cubic-bezier(0.22, 1, 0.36, 1) in 280-320 ms, fades 200-240 ms,
+/// a 40 ms stagger before content fades in. A rebuild per change.
 export global Motion {
-    out property <duration> grid-total: 380ms;
-    // The widget row fades out over [0, widget-fade-end] (in again on the way back).
-    out property <float> widget-fade-end: 0.4;
-    // The Quick access row and its label rise over [quick-start, quick-end].
-    out property <float> quick-start: 0.2;
-    out property <float> quick-end: 0.8;
-    // All apps rises over [all-start, 1].
-    out property <float> all-start: 0.4;
+    out property <duration> slide: 300ms;
+    out property <duration> fade: 220ms;
+    out property <duration> fade-in-delay: 40ms;
 }

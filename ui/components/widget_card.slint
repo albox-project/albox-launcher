@@ -12,8 +12,8 @@ export component EmptyWidgetSlot inherits Rectangle {
 }
 
 /// Populated background-audio widget (Slot 1 on Home).
-/// Level 1 highlights the card border in Amber Signal; level 2 (`control` 0..2)
-/// highlights one playback button.
+/// Level 1 shows the 4u Amber Signal border and the focus shadow; the card never
+/// scales. Level 2 (`control` 0..2) highlights one playback button.
 export component MediaWidget inherits Rectangle {
     in property <length> u;
     in property <bool> focused: false;
@@ -25,18 +25,12 @@ export component MediaWidget inherits Rectangle {
     out property <float> focus-t: root.focused ? 1 : 0;
     animate focus-t { duration: 200ms; easing: ease-out; }
 
-    // Rest 576u card, focused 592u card about the same centre.
+    // Border width in u: rest at focus-t 0, focused at 1.
     pure function mix(rest: float, focused: float) -> length {
         (rest + (focused - rest) * root.focus-t) * root.u
     }
-    property <length> side: root.mix(576, 592);
-    property <length> origin: (root.width - root.side) / 2;
     property <bool> level2: root.focused && root.control >= 0;
-    // Focus shadow scale relative to the 592u reference card.
-    property <float> s: root.side / (592 * root.u);
-    // One uniform scale of the whole card: Penpot rest values in u, scaled with the card.
-    property <float> k: root.side / (576 * root.u);
-    pure function sc(v: float) -> length { v * root.u * root.k }
+    pure function sc(v: float) -> length { v * root.u }
     // Premultiplied mix: the drawn pixel moves linearly from a (t = 0) to b (t = 1).
     // (color.mix weights by alpha: a 14 % -> 92 % border would be half amber after one frame.)
     pure function blend(a: color, b: color, t: float) -> color {
@@ -51,24 +45,24 @@ export component MediaWidget inherits Rectangle {
         visible: root.focus-t > 0 && Elevation.live;
         alpha: root.focus-t;
         source: @image-url("../../assets/shadows/widget-focus-extra.png");
-        mask-width: 332;
-        mask-height: 332;
+        mask-width: 324;
+        mask-height: 324;
         body-x: 18;
         body-y: 13;
-        body-width: 296;
-        body-height: 296;
+        body-width: 288;
+        body-height: 288;
         inset: 9;
-        target-x: root.width / 2 - 332 * root.u * root.s;
-        target-y: root.height / 2 - 322 * root.u * root.s;
-        target-width: 664 * root.u * root.s;
-        target-height: 664 * root.u * root.s;
+        target-x: -36 * root.u;
+        target-y: -26 * root.u;
+        target-width: 648 * root.u;
+        target-height: 648 * root.u;
     }
 
     card := Rectangle {
-        x: root.origin;
-        y: (root.height - root.side) / 2;
-        width: root.side;
-        height: root.side;
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
         border-radius: root.sc(18);
         background: #141922;
         border-width: root.level2 ? root.sc(1) : root.mix(1, 4);

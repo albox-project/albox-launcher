@@ -234,24 +234,20 @@ fn tile_content_follows_the_box() {
 }
 
 struct Card {
+    /// Columns lit on the card's middle row.
     side: f32,
     background: [u8; 3],
-    border: f32,
-    art: f32,
-    disc: (f32, f32),
+    /// Title ink, equaliser bar and the three button circles.
     title: f32,
-    span: f32,
-    circle: [u8; 3],
+    eq: Vec<[u8; 3]>,
+    circles: [[u8; 3]; 3],
+    /// Red minus blue of the outer border pixel, and lit px of the border.
+    amber: f32,
     width: f32,
-    /// Px between the first equaliser bar, the disc ring and their places.
-    eq: f32,
-    ring: f32,
-    /// The source name's right edge from the card's left, in rest px.
-    source: f32,
 }
 
 #[test]
-fn card_content_follows_the_box() {
+fn card_does_not_scale_on_focus() {
     slint::platform::set_platform(Box::new(TestPlatform)).unwrap();
     let ui = CardProbe::new().unwrap();
     let window = LAST_WINDOW.with(|slot| slot.borrow().clone().expect("no window"));
@@ -259,132 +255,49 @@ fn card_content_follows_the_box() {
     window.set_size(slint::PhysicalSize::new(1280, 1280));
     ui.show().unwrap();
 
+    // The 1152 px card at (64, 64); u = 2.
+    let at = |u: f32| 64.0 + 2.0 * u;
     let (rest, focus, frames) = run(
         &window,
         |focused| ui.set_focused(focused),
         |frame| {
             let edge = first_lit(frame, 640.0);
-            let side = 2.0 * (640.0 - edge as f32);
-            let (left, top, kk) = (640.0 - side / 2.0, 640.0 - side / 2.0, side / 1152.0);
-            let background = frame.rgb(left + kk * 60.0, 640.0);
-            let luma = frame.luma(left + kk * 60.0, 640.0);
-            let lit = |x: usize| frame.luma(x as f32, 640.0) >= luma + 8.0;
-            let first = ((left + kk * 60.0) as usize..640).find(|&x| lit(x));
-            let last = (640..=(left + side - kk * 60.0) as usize)
-                .rev()
-                .find(|&x| lit(x));
-            let amber: Vec<usize> = (364..664)
-                .filter(|&y| {
-                    let [r, g, b] = frame.rgb(640.0, y as f32);
-                    r > 200 && g > 120 && b < 90
-                })
-                .collect();
-            let ink = |from: f32, to: f32| {
-                let rows = (top + kk * 2.0 * from) as usize..(top + kk * 2.0 * to) as usize;
-                extent(0..1280, |x| {
-                    rows.clone().any(|y| frame.luma(x, y as f32) >= 200.0)
-                })
-            };
+            let background = frame.rgb(at(30.0), 640.0);
             let [r, _, b] = frame.rgb(edge as f32 + 1.0, 640.0);
-            // A 4K rest position in this frame.
-            let (at_x, at_y) = (|u: f32| left + kk * 2.0 * u, |u: f32| top + kk * 2.0 * u);
-            let eq = (at_x(30.0) as usize..at_x(70.0) as usize).find(|&x| {
-                let [r, g, b] = frame.rgb(x as f32, at_y(50.0));
-                r > 200 && g > 120 && b < 90
-            });
-            let art = frame.rgb(640.0, at_y(100.0));
-            let ring =
-                (at_y(100.0) as usize..640).find(|&y| !near(frame.rgb(640.0, y as f32), art, 3));
-            let source = (at_x(400.0) as usize..at_x(560.0) as usize)
-                .rev()
-                .find(|&x| {
-                    (at_y(36.0) as usize..at_y(56.0) as usize)
-                        .any(|y| frame.luma(x as f32, y as f32) >= 90.0)
-                });
             Card {
-                side,
+                side: extent(0..1280, |x| frame.rgb(x, 640.0) != [0, 0, 0]),
                 background,
+                title: extent(0..1280, |x| {
+                    (at(378.0) as usize..at(412.0) as usize)
+                        .any(|y| frame.luma(x, y as f32) >= 200.0)
+                }),
+                eq: (at(40.0) as usize..at(66.0) as usize)
+                    .map(|x| frame.rgb(x as f32, at(50.0)))
+                    .collect(),
+                circles: [183.0, 267.0, 359.0].map(|x| frame.rgb(at(x), at(498.0))),
+                amber: f32::from(r) - f32::from(b),
                 width: (0..16)
                     .filter(|&i| !near(frame.rgb((edge + i) as f32, 640.0), background, 2))
                     .count() as f32,
-                eq: eq.map_or(f32::MAX, |x| x as f32 - at_x(44.0)),
-                ring: ring.map_or(f32::MAX, |y| y as f32 - at_y(144.0)),
-                source: source.map_or(f32::MAX, |x| (x as f32 - left) / kk),
-                border: f32::from(r) - f32::from(b),
-                art: match (first, last) {
-                    (Some(first), Some(last)) => (last - first + 1) as f32,
-                    _ => 0.0,
-                },
-                disc: amber
-                    .first()
-                    .zip(amber.last())
-                    .map_or((0.0, 0.0), |(&a, &b)| {
-                        (a as f32 - (top + kk * 2.0 * 195.0), (b - a + 1) as f32)
-                    }),
-                title: ink(378.0, 412.0),
-                span: ink(488.0, 508.0),
-                circle: frame.rgb(left + kk * 2.0 * 217.0, top + kk * 2.0 * 498.0),
             }
         },
     );
 
     let mut failures = Vec::new();
-    if (focus.side - 1184.0).abs() > 2.0 {
-        failures.push(format!("focused side {}", focus.side));
-    }
-    for (name, rest, focus) in [
-        ("art", rest.art, focus.art),
-        ("title", rest.title, focus.title),
-        ("span", rest.span, focus.span),
-    ] {
-        let ratio = focus / rest;
-        println!("{name} {rest} -> {focus} ratio {ratio:.4}");
-        if (ratio / (592.0 / 576.0) - 1.0).abs() > 0.015 {
-            failures.push(format!("settled {name} ratio {ratio}"));
+    for (i, f) in frames.iter().chain([&focus]).enumerate() {
+        if f.side != rest.side || rest.side != 1152.0 {
+            failures.push(format!("frame {i}: side {}, rest {}", f.side, rest.side));
         }
-    }
-    if (focus.disc.1 - 78.1).abs() > 1.2 {
-        failures.push(format!("focused disc {}", focus.disc.1));
-    }
-    for (i, f) in frames.iter().enumerate() {
-        let box_p = progress(f.side, rest.side, focus.side);
+        if f.title != rest.title || f.eq != rest.eq || f.circles != rest.circles {
+            failures.push(format!("frame {i}: content moved, title {}", f.title));
+        }
         if !near(f.background, rest.background, 2) {
             failures.push(format!("frame {i}: background {:?}", f.background));
         }
-        if !near(f.circle, rest.circle, 4) {
-            failures.push(format!("frame {i}: circle {:?}", f.circle));
-        }
-        for (name, v, rest, focus) in [
-            ("border", f.border, rest.border, focus.border),
-            ("width", f.width, rest.width, focus.width),
-            ("art", f.art, rest.art, focus.art),
-            ("title", f.title, rest.title, focus.title),
-            ("span", f.span, rest.span, focus.span),
-        ] {
-            // An unchanged part fails the settled check above.
-            if (focus - rest).abs() <= 0.5 {
-                continue;
-            }
-            let p = progress(v, rest, focus);
-            if (p - box_p).abs() > 0.3 {
-                failures.push(format!("frame {i}: {name} {p:.2}, box {box_p:.2}"));
-            }
-        }
-        if f.eq.abs() > 1.5 {
-            failures.push(format!("frame {i}: equaliser off by {}", f.eq));
-        }
-        if f.ring.abs() > 1.5 {
-            failures.push(format!("frame {i}: disc ring off by {}", f.ring));
-        }
-        if (f.source - rest.source).abs() > 3.0 {
-            failures.push(format!(
-                "frame {i}: source {}, rest {}",
-                f.source, rest.source
-            ));
-        }
-        if f.disc.0.abs() > 1.0 {
-            failures.push(format!("frame {i}: disc top off by {}", f.disc.0));
-        }
     }
+    // 1u hairline at rest, 4u Amber Signal focused.
+    println!("border {} -> {} px", rest.width, focus.width);
+    assert_eq!((rest.width, focus.width), (2.0, 8.0));
+    assert!(rest.amber < 20.0 && focus.amber > 150.0, "{}", focus.amber);
     report(failures);
 }

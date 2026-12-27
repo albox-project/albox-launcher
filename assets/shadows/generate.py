@@ -293,7 +293,7 @@ def build():
         )
     worst = (0.0, "", (0, 0))
     for name, rest, focus in [
-        ("widget-focus-extra.png", (576, 576, 18, WIDGET_REST), (592, 592, 18, WIDGET_FOCUS)),
+        ("widget-focus-extra.png", (576, 576, 18, WIDGET_REST), (576, 576, 18, WIDGET_FOCUS)),
         ("menu-focus-extra.png", (56, 56, 28, MENU_REST), (56, 56, 28, ICON_FOCUS)),
     ]:
         out[name], error, where = extra(rest, focus)
@@ -302,7 +302,7 @@ def build():
     # The masks are kept empty under the opaque media card, after the composite check.
     for name, side, shadows in [
         ("widget-rest.png", 576, WIDGET_REST),
-        ("widget-focus-extra.png", 592, WIDGET_FOCUS),
+        ("widget-focus-extra.png", 576, WIDGET_FOCUS),
     ]:
         out[name] = knockout(out[name], frame(side, side, shadows)[1], 18)
     return out, worst
