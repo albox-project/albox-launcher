@@ -34,7 +34,8 @@ impl Platform for TestPlatform {
 
 const GREEN: [u8; 3] = [0x34, 0xd3, 0x99];
 const AMBER: [u8; 3] = [0xf5, 0xa5, 0x24];
-const ACTIVE_ROW: [u8; 3] = [0x27, 0x31, 0x42];
+const ACTIVE_ROW: [u8; 3] = [0x2a, 0x33, 0x42];
+const FILL: [u8; 3] = [0x1e, 0x25, 0x32];
 const HOLD: u64 = controller::HOLD_MS + 1;
 
 fn near(a: [u8; 3], b: [u8; 3], tolerance: u8) -> bool {
@@ -461,13 +462,13 @@ fn placement_first_last_column_and_bottom_row() {
     app.open_grid();
     // row, column, x, y, above
     let cases = [
-        (None, 0, 40.0, 358.0, false),
-        (None, 5, 1640.0, 358.0, false),
-        (Some(0), 0, 40.0, 614.0, false),
-        (Some(0), 5, 1640.0, 614.0, false),
-        (Some(1), 0, 40.0, 804.0, false),
-        (Some(2), 0, 40.0, 628.0, true),
-        (Some(2), 5, 1640.0, 628.0, true),
+        (None, 0, 80.0, 364.0, false),
+        (None, 5, 1600.0, 364.0, false),
+        (Some(0), 0, 80.0, 620.0, false),
+        (Some(0), 5, 1600.0, 620.0, false),
+        (Some(1), 0, 80.0, 810.0, false),
+        (Some(2), 0, 80.0, 640.0, true),
+        (Some(2), 5, 1600.0, 640.0, true),
     ];
     let check = |row: Option<usize>, column: usize, x: f32, y: f32, above: bool| {
         app.grid_to(row, column);
@@ -489,14 +490,49 @@ fn placement_first_last_column_and_bottom_row() {
         }
         assert_eq!(ui.get_action_menu_above(), above);
         assert!(
-            ui.get_action_menu_y() >= cy && ui.get_action_menu_y() + 168.0 * u <= cy + 1080.0 * u
+            ui.get_action_menu_y() >= cy && ui.get_action_menu_y() + 150.0 * u <= cy + 1080.0 * u
         );
         // The first row is drawn there, selected.
         let row0 = open.rgb(
             ui.get_action_menu_x() + 200.0 * u,
             ui.get_action_menu_y() + 20.0 * u,
         );
-        assert!(near(row0, ACTIVE_ROW, 6), "{row:?} {column}: {row0:?}");
+        assert!(near(row0, ACTIVE_ROW, 1), "{row:?} {column}: {row0:?}");
+        // The chevron is centred on the card, between it and the popup.
+        let (chev_x, chev_y) = (x + 110.0, if above { y + 150.0 } else { y - 10.0 });
+        for (name, got, want) in [
+            ("chevron x", ui.get_action_chevron_x(), cx + chev_x * u),
+            ("chevron y", ui.get_action_chevron_y(), cy + chev_y * u),
+        ] {
+            assert!(
+                (got - want).abs() < 0.25,
+                "{row:?} {column} {name}: {got} {want}"
+            );
+        }
+        let at = |f: &Frame, x: f32, y: f32| f.rgb(cx + x * u, cy + y * u);
+        let fill = |x: f32, y: f32| near(at(&open, x, y), FILL, 3);
+        assert!(
+            fill(chev_x + 10.0, chev_y + if above { 7.0 } else { 3.0 }),
+            "{row:?} {column}: no chevron"
+        );
+        // Inside this triangle, outside the mirrored one.
+        let tip = (chev_x + 5.0, chev_y + if above { 8.0 } else { 2.0 });
+        assert!(
+            fill(tip.0, tip.1),
+            "{row:?} {column}: chevron direction {:?} closed {:?}",
+            at(&open, tip.0, tip.1),
+            at(&closed, tip.0, tip.1)
+        );
+        let other = (chev_x + 10.0, if above { y - 7.0 } else { y + 153.0 });
+        assert!(
+            !fill(other.0, other.1),
+            "{row:?} {column}: chevron on both sides {:?} closed {:?}",
+            at(&open, other.0, other.1),
+            at(&closed, other.0, other.1)
+        );
+        // The popup is 150u tall.
+        assert!(fill(x + 40.0, y + 146.0), "{row:?} {column}: popup short");
+        assert!(!fill(x + 40.0, y + 152.0), "{row:?} {column}: popup tall");
         // The owner copy is full size and bright in the first frame.
         let edge = (ui.get_owner_x() - 22.0 * u, ui.get_owner_y() + 40.0 * u);
         assert!(
@@ -512,7 +548,34 @@ fn placement_first_last_column_and_bottom_row() {
     }
     app.window.set_size(slint::PhysicalSize::new(1280, 720));
     advance(100);
-    check(Some(2), 5, 1640.0, 628.0, true);
+    check(Some(2), 5, 1600.0, 640.0, true);
+}
+
+#[test]
+fn popup_rows_match_the_boards() {
+    let app = start(1920, 1080, 8, "", "");
+    app.open_grid();
+    app.hold();
+    let open = app.render();
+    let (x, y) = (80.0, 364.0);
+    let at = |dx: f32, dy: f32| open.rgb(x + dx, y + dy);
+    // Row 0 is x 8..232, y 8..50; row 1 starts at y 54.
+    assert!(
+        near(at(228.0, 46.0), ACTIVE_ROW, 1),
+        "{:?}",
+        at(228.0, 46.0)
+    );
+    assert!(near(at(120.0, 52.0), FILL, 3), "{:?}", at(120.0, 52.0));
+    // The amber bar is at the row's left edge, 3u wide.
+    assert!(amber(at(9.5, 29.0)), "{:?}", at(9.5, 29.0));
+    assert!(!amber(at(14.0, 29.0)));
+    // The unselected label of row 1 ("Remove from favorite") is bright too.
+    let brightest = (26..216)
+        .flat_map(|dx| (64..86).map(move |dy| (dx, dy)))
+        .flat_map(|(dx, dy)| at(dx as f32, dy as f32))
+        .max()
+        .unwrap();
+    assert!(brightest >= 0xe8, "{brightest:#x}");
 }
 
 #[test]
@@ -673,7 +736,7 @@ fn the_popup_has_its_shadow_and_a_swallowing_scrim() {
     ui.global::<Elevation<'_>>().set_live(true);
     let below = (
         ui.get_action_menu_x() + 120.0,
-        ui.get_action_menu_y() + 168.0 + 8.0,
+        ui.get_action_menu_y() + 150.0 + 8.0,
     );
     assert_ne!(with.rgb(below.0, below.1), without.rgb(below.0, below.1));
     // A click on a dimmed card does nothing.

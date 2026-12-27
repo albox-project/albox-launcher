@@ -1,6 +1,8 @@
 import { Theme } from "../theme.slint";
 
-/// Press-and-hold action menu of an app card (Penpot 'Grid · Action menu' boards).
+/// Press-and-hold action menu of an app card (Penpot 'Popup' boards): a 240x150u
+/// popup with 224x42u rows at x 8u, y 8/54/100u and a 3x26u amber bar on the
+/// selected row.
 export component ActionMenu inherits Rectangle {
     in property <length> u;
     in property <[string]> items: [];
@@ -9,33 +11,34 @@ export component ActionMenu inherits Rectangle {
     callback item-clicked(int);
 
     width: 240 * root.u;
-    height: 168 * root.u;
+    height: 150 * root.u;
     background: Theme.surface-elevated;
     border-radius: 10 * root.u;
     border-width: 1 * root.u;
     border-color: Theme.hairline-18;
 
     for item[index] in root.items: Rectangle {
-        x: 12 * root.u;
-        y: (12 + 48 * index) * root.u;
-        width: 216 * root.u;
+        x: 8 * root.u;
+        y: (8 + 46 * index) * root.u;
+        width: 224 * root.u;
         height: 42 * root.u;
-        border-radius: 7 * root.u;
-        background: index == root.selected ? #273142 : transparent;
+        border-radius: 8 * root.u;
+        background: index == root.selected ? #2a3342 : transparent;
         if index == root.selected: Rectangle {
-            x: 8 * root.u;
-            y: 11 * root.u;
+            x: 0;
+            y: 8 * root.u;
             width: 3 * root.u;
-            height: 20 * root.u;
+            height: 26 * root.u;
             border-radius: 1.5 * root.u;
             background: Theme.accent;
         }
         Text {
-            x: 22 * root.u;
-            width: 188 * root.u;
-            height: parent.height;
+            x: 18 * root.u;
+            y: 10 * root.u;
+            width: 190 * root.u;
+            height: 22 * root.u;
             text: item;
-            color: index == root.selected ? Theme.text : Theme.text-dim;
+            color: Theme.text;
             font-size: 16 * root.u;
             font-weight: index == root.selected ? 600 : 500;
             vertical-alignment: center;

@@ -164,14 +164,16 @@ export component MainWindow inherits Window {
     out property <int> owner-column: root.quick-focused ? root.quick-slot : mod(root.focused-index, 6);
     out property <length> owner-x: root.row-x + root.owner-column * root.tile-pitch;
     out property <length> owner-y: root.quick-focused ? root.quick-y : root.tile-y(root.focused-index);
-    property <length> menu-below-y: root.owner-y - 14 * root.u + root.focused-tile-height + 8 * root.u;
-    out property <bool> action-menu-above: root.menu-below-y + 168 * root.u > root.canvas-y + (1080 - 44) * root.u;
-    // Left edge of the focused card; the last column aligns the right edges.
-    out property <length> action-menu-x: root.owner-x - 24 * root.u
-        + (root.owner-column == 5 ? root.focused-tile-width - 240 * root.u : 0px);
+    // The popup is centred on the focused card, 14u below or above it.
+    out property <bool> action-menu-above: root.owner-y + (182 + 150) * root.u > root.canvas-y + (1080 - 44) * root.u;
+    out property <length> action-menu-x: root.owner-x + 16 * root.u;
     out property <length> action-menu-y: root.action-menu-above
-        ? root.owner-y - 14 * root.u - 8 * root.u - 168 * root.u
-        : root.menu-below-y;
+        ? root.owner-y - 178 * root.u
+        : root.owner-y + 182 * root.u;
+    out property <length> action-chevron-x: root.owner-x + 126 * root.u;
+    out property <length> action-chevron-y: root.action-menu-above
+        ? root.action-menu-y + 150 * root.u
+        : root.action-menu-y - 10 * root.u;
 
     function toggle-side-menu() {
         key-handler.cancel-tile-return();
@@ -623,10 +625,10 @@ export component MainWindow inherits Window {
         focused: true;
     }
     if root.menu-open && Elevation.live: Image {
-        x: root.action-menu-x - 36 * root.u;
-        y: root.action-menu-y - 26 * root.u;
-        width: 312 * root.u;
-        height: 240 * root.u;
+        x: root.action-menu-x - 30 * root.u;
+        y: root.action-menu-y - 20 * root.u;
+        width: 300 * root.u;
+        height: 210 * root.u;
         source: @image-url("../assets/shadows/action-menu.png");
         image-fit: fill;
     }
@@ -638,6 +640,16 @@ export component MainWindow inherits Window {
         selected: root.menu-selected;
         item-hovered(index) => { root.menu-hovered(index); }
         item-clicked(index) => { root.menu-clicked(index); }
+    }
+    if root.menu-open: Image {
+        x: root.action-chevron-x;
+        y: root.action-chevron-y;
+        width: 20 * root.u;
+        height: 10 * root.u;
+        image-fit: fill;
+        source: root.action-menu-above
+            ? @image-url("../assets/popup/chevron-up.svg")
+            : @image-url("../assets/popup/chevron-down.svg");
     }
 
     if root.toast != "": Rectangle {

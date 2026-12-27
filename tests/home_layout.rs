@@ -776,7 +776,7 @@ fn drawn_area(mask: &str) -> f32 {
         "tile-rest" => ring(152.0, 93.0, 136.0, 77.0, 6.0),
         "drawer-row-focus" => 4.0 * 210.0 * 44.0,
         "scroll-pill" => 4.0 * 46.0 * 35.0,
-        "action-menu" => 4.0 * 156.0 * 120.0,
+        "action-menu" => 4.0 * 150.0 * 105.0,
         _ => unreachable!("{mask}"),
     }
 }
@@ -915,7 +915,7 @@ fn shadow_masks_match_their_spec() {
         ("status-rest.png", (129, 51), (64, 23), 0.34),
         ("drawer-row-focus.png", (210, 44), (105, 20), 0.36),
         ("tile-rest.png", (152, 93), (76, 44), 0.24),
-        ("action-menu.png", (156, 120), (78, 55), 0.56),
+        ("action-menu.png", (150, 105), (75, 47), 0.52),
     ];
     for (name, size, (x, y), expected) in deep {
         let (w, h, alpha) = mask(name);
