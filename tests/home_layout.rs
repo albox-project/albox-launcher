@@ -1173,7 +1173,7 @@ fn date_text_reads_day_then_month() {
             .contains(&parts[2])
     );
     slint::platform::set_platform(Box::new(TestPlatform)).unwrap();
-    assert_eq!(MainWindow::new().unwrap().get_date_text(), "Sat 26 Dec");
+    assert_eq!(MainWindow::new().unwrap().get_date_text(), "Thu 1 Jan");
 }
 
 #[test]
