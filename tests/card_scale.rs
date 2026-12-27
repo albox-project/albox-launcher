@@ -301,3 +301,34 @@ fn card_does_not_scale_on_focus() {
     assert!(rest.amber < 20.0 && focus.amber > 150.0, "{}", focus.amber);
     report(failures);
 }
+
+#[test]
+fn media_equalizer_is_the_design_icon() {
+    slint::platform::set_platform(Box::new(TestPlatform)).unwrap();
+    let ui = CardProbe::new().unwrap();
+    let window = LAST_WINDOW.with(|slot| slot.borrow().clone().expect("no window"));
+    ui.global::<Elevation<'_>>().set_live(false);
+    window.set_size(slint::PhysicalSize::new(1280, 1280));
+    ui.show().unwrap();
+    let mut pixels = vec![PremultipliedRgbaColor::default(); 1280 * 1280];
+    window.request_redraw();
+    window.draw_if_needed(|renderer| {
+        renderer.render(&mut pixels, 1280);
+    });
+    // The 1152 px card at (64, 64); u = 2.
+    let rgb = |x: f32, y: f32| {
+        let at = |u: f32| (64.0 + 2.0 * u) as usize;
+        let p = pixels[at(y) * 1280 + at(x)];
+        [p.red, p.green, p.blue]
+    };
+    // Bar centres, and the top of the tall middle bar.
+    for (x, y) in [(46.0, 52.0), (53.0, 52.0), (60.0, 52.0), (53.0, 39.5)] {
+        let [r, _, b] = rgb(x, y);
+        assert!(r > 200 && b < 80, "({x}, {y}): {:?}", rgb(x, y));
+    }
+    // Above the short first bar, and the gap between two bars.
+    for (x, y) in [(46.0, 46.5), (49.5, 52.0)] {
+        let p = rgb(x, y);
+        assert!(near(p, [0x14, 0x19, 0x22], 3), "({x}, {y}): {p:?}");
+    }
+}

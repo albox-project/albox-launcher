@@ -145,5 +145,9 @@ The popup bubbles use `assets/popup`, written from the Penpot bubble paths,
 each viewBox being its 480x320 box plus 2 px for the stroke, checked with
 `sha256sum -c SHA256SUMS` from that folder.
 
+The media widget's equalizer is `assets/equalizer/frame-1.svg`, the Penpot
+`Equalizer / Frame 1` icon with its 36x32 board as viewBox, checked with
+`sha256sum -c SHA256SUMS` from that folder.
+
 `SHOTS=<dir> cargo test --locked --test shots` writes PPM renders of the main
 screens.

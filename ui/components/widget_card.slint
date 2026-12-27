@@ -69,18 +69,14 @@ export component MediaWidget inherits Rectangle {
         border-width: root.mix(1, 4);
         border-color: root.blend(Theme.hairline-14, #f5a524eb, root.focus-t);
 
-        // Equaliser bars
-        for bar[k] in [
-            { x: 44, y: 46, h: 8 },
-            { x: 51, y: 40, h: 14 },
-            { x: 58, y: 44, h: 10 },
-        ]: Rectangle {
-            x: root.sc(bar.x);
-            y: root.sc(bar.y);
-            width: root.sc(4);
-            height: root.sc(bar.h);
-            border-radius: root.sc(2);
-            background: Theme.accent;
+        // Equalizer, the Penpot "Equalizer / Frame 1" icon.
+        Image {
+            x: root.sc(44);
+            y: root.sc(38);
+            width: root.sc(18);
+            height: root.sc(16);
+            source: @image-url("../../assets/equalizer/frame-1.svg");
+            colorize: Theme.accent;
         }
         Text {
             x: root.sc(72);
