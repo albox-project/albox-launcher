@@ -138,3 +138,69 @@ fn full_notification_queue_preserves_catalog_running_and_control_reply() {
     );
     worker.join().unwrap();
 }
+
+#[test]
+fn normal_results_show_no_message() {
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).unwrap();
+    window.set_size(slint::PhysicalSize::new(1280, 720));
+    let ui = MainWindow::new().unwrap();
+    ui.show().unwrap();
+    let (tx, _commands) = std::sync::mpsc::sync_channel::<Command>(8);
+    let h = controller::wire_window(&ui, tx);
+    h.apply(
+        &ui,
+        Update::Snapshot {
+            tiles: catalog_tiles(&serde_json::json!([{"id":"com.albox.app.one","name":"One"}]))
+                .unwrap(),
+            running: HashSet::new(),
+        },
+    );
+    let result = |op, ok| {
+        h.apply(
+            &ui,
+            Update::Result {
+                op,
+                id: "com.albox.app.one".into(),
+                ok,
+            },
+        )
+    };
+    let failed = "Failed com.albox.app.one";
+    assert_eq!(ui.get_toast(), "");
+
+    result(Operation::Launch, true);
+    assert_eq!(ui.get_toast(), "", "successful start");
+
+    h.apply(
+        &ui,
+        Update::Running(HashSet::from(["com.albox.app.one".into()])),
+    );
+    h.apply(&ui, Update::Running(HashSet::new()));
+    assert_eq!(ui.get_toast(), "", "exit");
+
+    result(Operation::Stop, true);
+    assert_eq!(ui.get_toast(), "", "successful stop");
+
+    result(Operation::Launch, false);
+    assert_eq!(ui.get_toast(), failed, "failed start");
+
+    ui.set_toast("".into());
+    result(Operation::Stop, false);
+    assert_eq!(ui.get_toast(), failed, "failed stop");
+
+    result(Operation::Stop, true);
+    assert_eq!(ui.get_toast(), "", "retry clears its own failure");
+
+    ui.set_toast("Failed com.albox.app.two".into());
+    result(Operation::Launch, true);
+    assert_eq!(
+        ui.get_toast(),
+        "Failed com.albox.app.two",
+        "another app's failure stays"
+    );
+
+    ui.set_toast("".into());
+    h.apply(&ui, Update::Unavailable);
+    assert_eq!(ui.get_toast(), "Dispatcher unavailable");
+}

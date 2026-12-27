@@ -537,11 +537,14 @@ impl LauncherHandles {
                         if ok { "ok" } else { "failed" }
                     );
                 }
-                show_toast(
-                    window,
-                    &self.toast_timer,
-                    &format!("{} {}", if ok { "Completed" } else { "Failed" }, id),
-                );
+                let failed = format!("Failed {id}");
+                if !ok {
+                    show_toast(window, &self.toast_timer, &failed);
+                } else if window.get_toast() == failed.as_str() {
+                    // A retry that succeeds must not leave its own failure on screen.
+                    self.toast_timer.stop();
+                    window.set_toast("".into());
+                }
             }
         }
     }
