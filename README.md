@@ -15,6 +15,43 @@ cargo test --locked
 cargo check --locked
 ```
 
+## Source map
+
+```
+ui/
+  main.slint                    entry point (build.rs): font, and what Rust can use
+  theme.slint                   design tokens: Theme, Motion, Elevation, Dir
+  pages/
+    home/
+      home_page.slint           the window: Rust interface, layout numbers, motion clock, parts back to front
+      remote_keys.slint         remote and keyboard keys
+      media_widget_layer.slint  media card and its rest shadow, faded as one layer
+      action_popup.slint        action menu of a card: click blocker, bubble, rows
+      scroll_hint.slint         "more below" pill
+  components/
+    action_menu.slint           rows of the action menu
+    round_button.slint          round button (menu, playback)
+    section_heading.slint       heading above a row of cards
+    shadow.slint                pre-rendered shadows
+    side_menu.slint             side menu
+    status_bar.slint            status pill: icons, date, time
+    tile.slint                  app card
+    toast.slint                 message pill
+    widget_card.slint           media widget and empty widget slot
+src/                            Rust: controller, dispatcher, navigation, model, quick_access, debug
+tests/                          tests and renders
+assets/                         fonts, images, shadows
+data/                           registry declaration (launcher-preference.toml), installed tile list (tiles.toml)
+docs/                           design documents (the designer's)
+```
+
+A part used by one page lives in that page's folder; a reusable building block
+lives in `components/`. `ui/theme.slint` holds the shared colours and the timings
+of the Home to grid change; some colours and durations are still set in the
+component or page file that uses them. The cached backdrop in `home_page.slint`
+must keep its element order and its `cache-rendering-hint` layers, which keep
+rendering on the z8 cheap.
+
 ## Renderer
 
 The box build uses Skia OpenGL with full redraw (`--no-default-features --features

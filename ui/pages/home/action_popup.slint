@@ -1,0 +1,54 @@
+import { Elevation } from "../../theme.slint";
+import { ActionMenu } from "../../components/action_menu.slint";
+
+// The full-window TouchArea draws nothing and keeps a click elsewhere from
+// reaching the cards.
+export component ActionPopup {
+    in property <length> u;
+    in property <length> action-menu-x;
+    in property <length> action-menu-y;
+    in property <length> action-bubble-y;
+    in property <bool> above;
+    in property <[string]> items;
+    in property <int> selected;
+    callback item-hovered(int);
+    callback item-clicked(int);
+
+    TouchArea {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        scroll-event(event) => { accept }
+    }
+    if Elevation.live: Image {
+        x: root.action-menu-x - 30 * root.u;
+        y: root.action-bubble-y - 20 * root.u;
+        width: 300 * root.u;
+        height: 220 * root.u;
+        source: root.above
+            ? @image-url("../../../assets/shadows/action-menu-down.png")
+            : @image-url("../../../assets/shadows/action-menu-up.png");
+        image-fit: fill;
+    }
+    // The bubble, 1u larger on each side for its stroke.
+    Image {
+        x: root.action-menu-x - 1 * root.u;
+        y: root.action-bubble-y - 1 * root.u;
+        width: 242 * root.u;
+        height: 162 * root.u;
+        image-fit: fill;
+        source: root.above
+            ? @image-url("../../../assets/popup/bubble-tip-down.svg")
+            : @image-url("../../../assets/popup/bubble-tip-up.svg");
+    }
+    ActionMenu {
+        x: root.action-menu-x;
+        y: root.action-menu-y;
+        u: root.u;
+        items: root.items;
+        selected: root.selected;
+        item-hovered(index) => { root.item-hovered(index); }
+        item-clicked(index) => { root.item-clicked(index); }
+    }
+}

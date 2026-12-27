@@ -1,13 +1,16 @@
-import { Theme, Elevation, Motion } from "theme.slint";
-import { ShadowRing, StatusShadow, TileRestShadow } from "components/shadow.slint";
-import { TileView, AppTile } from "components/tile.slint";
-import { RoundButton } from "components/round_button.slint";
-import { StatusBar } from "components/status_bar.slint";
-import { MediaWidget, EmptyWidgetSlot } from "components/widget_card.slint";
-import { SideMenu } from "components/side_menu.slint";
-import { ActionMenu } from "components/action_menu.slint";
-
-export { TileView }
+import { Theme, Elevation, Motion } from "../../theme.slint";
+import { ShadowRing, StatusShadow, TileRestShadow } from "../../components/shadow.slint";
+import { TileView, AppTile } from "../../components/tile.slint";
+import { RoundButton } from "../../components/round_button.slint";
+import { StatusBar } from "../../components/status_bar.slint";
+import { EmptyWidgetSlot } from "../../components/widget_card.slint";
+import { SideMenu } from "../../components/side_menu.slint";
+import { SectionHeading } from "../../components/section_heading.slint";
+import { Toast } from "../../components/toast.slint";
+import { RemoteKeys } from "remote_keys.slint";
+import { MediaWidgetLayer } from "media_widget_layer.slint";
+import { ActionPopup } from "action_popup.slint";
+import { ScrollHint } from "scroll_hint.slint";
 
 export component MainWindow inherits Window {
     default-font-family: "Plus Jakarta Sans";
@@ -180,148 +183,31 @@ export component MainWindow inherits Window {
         ? root.action-menu-y
         : root.action-menu-y - 10 * root.u;
 
-    function toggle-side-menu() {
-        key-handler.cancel-tile-return();
-        root.side-menu-open = !root.side-menu-open;
-        root.menu-items = [];
-        if root.side-menu-open { root.menu-selected = 0; }
-        root.key-debug("drawer");
-    }
-
     title: "ALBOX";
     preferred-width: 1280px; preferred-height: 720px;
     background: Theme.bg;
     forward-focus: key-handler;
 
-    key-handler := FocusScope {
-        property <bool> return-owned-by-menu: false;
-        property <bool> return-owned-by-tile: false;
-        public function cancel-tile-return() {
-            if self.return-owned-by-tile {
-                self.return-owned-by-tile = false;
-                self.return-owned-by-menu = true;
-                root.ok-canceled();
-            }
-        }
-        // Forget an OK press whose release may never arrive.
-        function reset-ok() {
-            self.cancel-tile-return();
-            self.return-owned-by-menu = false;
-            self.return-owned-by-tile = false;
-            root.pressed = false;
-        }
-        changed has-focus => {
-            if !self.has-focus { self.reset-ok(); }
-        }
-        key-pressed(event) => {
-            if event.text == "m" || event.text == "M" || event.text == Key.Menu {
-                if !event.repeat { root.toggle-side-menu(); }
-                return accept;
-            }
-            if event.text == Key.Home {
-                if !event.repeat {
-                    self.reset-ok();
-                    root.go-home();
-                }
-                return accept;
-            }
-            if root.side-menu-open {
-                if event.text == Key.UpArrow { root.menu-selected = max(root.menu-selected - 1, 0); return accept; }
-                if event.text == Key.DownArrow { root.menu-selected = min(root.menu-selected + 1, 3); return accept; }
-                if event.text == Key.Return || event.text == " " {
-                    if !event.repeat && !self.return-owned-by-menu && !self.return-owned-by-tile {
-                        self.return-owned-by-menu = true;
-                        self.return-owned-by-tile = false;
-                        root.side-menu-clicked(root.menu-selected);
-                    }
-                    return accept;
-                }
-                if event.text == Key.Escape || event.text == Key.Backspace { root.side-menu-open = false; root.key-debug("drawer"); return accept; }
-                return accept;
-            }
-            if root.menu-items.length > 0 {
-                if event.text == Key.UpArrow { root.menu-selected = max(root.menu-selected - 1, 0); return accept; }
-                if event.text == Key.DownArrow { root.menu-selected = min(root.menu-selected + 1, root.menu-items.length - 1); return accept; }
-                if event.text == Key.Return || event.text == " " {
-                    if !event.repeat && !self.return-owned-by-menu && !self.return-owned-by-tile {
-                        self.return-owned-by-menu = true;
-                        self.return-owned-by-tile = false;
-                        root.menu-clicked(root.menu-selected);
-                    }
-                    return accept;
-                }
-                if event.text == Key.Escape || event.text == Key.Backspace { root.go-back(); return accept; }
-                return accept;
-            }
-            if event.text == Key.LeftArrow {
-                self.cancel-tile-return();
-                root.move-focus(0);
-                return accept;
-            }
-            if event.text == Key.RightArrow {
-                self.cancel-tile-return();
-                root.move-focus(1);
-                return accept;
-            }
-            if event.text == Key.UpArrow {
-                self.cancel-tile-return();
-                root.move-focus(2);
-                return accept;
-            }
-            if event.text == Key.DownArrow {
-                self.cancel-tile-return();
-                root.move-focus(3);
-                return accept;
-            }
-            if event.text == Key.Return || event.text == " " {
-                if root.hamburger-focused {
-                    if !event.repeat && !self.return-owned-by-menu && !self.return-owned-by-tile {
-                        self.return-owned-by-menu = true;
-                        self.return-owned-by-tile = false;
-                        root.pressed = false;
-                        root.side-menu-open = true;
-                        root.menu-items = [];
-                        root.menu-selected = 0;
-                        root.key-debug("drawer");
-                    }
-                    return accept;
-                }
-                if !root.grid-view && root.widgets-focused {
-                    if !event.repeat && !self.return-owned-by-menu && !self.return-owned-by-tile {
-                        self.return-owned-by-menu = true;
-                        root.widget-ok();
-                    }
-                    return accept;
-                }
-                if !event.repeat && !self.return-owned-by-menu && !self.return-owned-by-tile {
-                    self.return-owned-by-tile = true;
-                    root.pressed = true;
-                    root.ok-pressed();
-                }
-                return accept;
-            }
-            if event.text == Key.Escape || event.text == Key.Backspace {
-                if root.hamburger-focused && !(root.grid-view && root.tiles.length == 0) {
-                    // Back leaves the menu button the same way Down does.
-                    root.move-focus(3);
-                    return accept;
-                }
-                root.go-back();
-                return accept;
-            }
-            reject
-        }
-        key-released(event) => {
-            if event.text == Key.Return || event.text == " " {
-                if self.return-owned-by-tile && !root.side-menu-open && !root.hamburger-focused && !(!root.grid-view && root.widgets-focused) && root.menu-items.length == 0 {
-                    root.ok-released();
-                }
-                self.return-owned-by-menu = false;
-                self.return-owned-by-tile = false;
-                root.pressed = false;
-            }
-            accept
-        }
+    key-handler := RemoteKeys {
+        x: 0px; y: 0px; width: root.width; height: root.height;
+        side-menu-open <=> root.side-menu-open;
+        menu-items <=> root.menu-items;
+        menu-selected <=> root.menu-selected;
+        pressed <=> root.pressed;
+        hamburger-focused: root.hamburger-focused;
+        grid-view: root.grid-view;
+        widgets-focused: root.widgets-focused;
+        app-count: root.tiles.length;
+        move-focus(d) => { root.move-focus(d); }
+        go-home => { root.go-home(); }
+        go-back => { root.go-back(); }
+        ok-pressed => { root.ok-pressed(); }
+        ok-released => { root.ok-released(); }
+        ok-canceled => { root.ok-canceled(); }
+        menu-clicked(i) => { root.menu-clicked(i); }
+        side-menu-clicked(i) => { root.side-menu-clicked(i); }
+        widget-ok => { root.widget-ok(); }
+        key-debug(s) => { root.key-debug(s); }
     }
 
     // Dual-layer cached static home backdrop (wallpaper, rest shadows of the
@@ -346,7 +232,7 @@ export component MainWindow inherits Window {
                 Image {
                     x: root.canvas-x; y: root.canvas-y;
                     width: 1920 * root.u; height: 1080 * root.u;
-                    source: @image-url("../assets/home-wallpaper.jpg");
+                    source: @image-url("../../../assets/home-wallpaper.jpg");
                     image-fit: cover;
                 }
                 Image {
@@ -355,7 +241,7 @@ export component MainWindow inherits Window {
                     y: root.hamburger-y - 18 * root.u;
                     width: 100 * root.u;
                     height: 102 * root.u;
-                    source: @image-url("../assets/shadows/menu-rest.png");
+                    source: @image-url("../../../assets/shadows/menu-rest.png");
                     image-fit: fill;
                 }
                 StatusShadow {
@@ -384,7 +270,7 @@ export component MainWindow inherits Window {
             // Still copy only: the moving one draws it with the card, below.
             if !moving: ShadowRing {
                 visible: Elevation.still;
-                source: @image-url("../assets/shadows/widget-rest.png");
+                source: @image-url("../../../assets/shadows/widget-rest.png");
                 mask-width: 318;
                 mask-height: 318;
                 body-x: 15;
@@ -432,40 +318,19 @@ export component MainWindow inherits Window {
     // Populated MediaWidget (Slot 1 on Home; only widget slot that accepts focus).
     // The widget row's card and rest ring fade as one Skia layer (no ring showing
     // through a translucent card); the clip keeps that layer to the card's area.
-    Rectangle {
+    MediaWidgetLayer {
         x: root.card-x - 64 * root.u;
         y: root.card-y - 64 * root.u;
         width: root.card-width + 128 * root.u;
         height: root.card-height + 128 * root.u;
-        clip: root.grid-t > 0;
         visible: root.widget-alpha > 0;
-        Rectangle {
-            opacity: root.widget-alpha;
-            ShadowRing {
-                visible: Elevation.live && root.grid-t > 0;
-                source: @image-url("../assets/shadows/widget-rest.png");
-                mask-width: 318;
-                mask-height: 318;
-                body-x: 15;
-                body-y: 11;
-                body-width: 288;
-                body-height: 288;
-                inset: 9;
-                target-x: (64 - 30) * root.u;
-                target-y: (64 - 22) * root.u;
-                target-width: 636 * root.u;
-                target-height: 636 * root.u;
-            }
-            MediaWidget {
-                x: 64 * root.u;
-                y: 64 * root.u;
-                width: root.card-width;
-                height: root.card-height;
-                u: root.u;
-                focused: root.focus-zone == 1 || root.focus-zone == 2;
-                control: root.widget-control;
-            }
-        }
+        u: root.u;
+        card-width: root.card-width;
+        card-height: root.card-height;
+        alpha: root.widget-alpha;
+        moving: root.grid-t > 0;
+        focused: root.focus-zone == 1 || root.focus-zone == 2;
+        control: root.widget-control;
     }
 
     property <float> menu-focus-t: root.focus-zone == 0 ? 1 : 0;
@@ -477,17 +342,17 @@ export component MainWindow inherits Window {
         width: root.hamburger-width;
         height: root.hamburger-height;
         focused: root.focus-zone == 0;
-        rest-circle: @image-url("../assets/buttons/menu-rest.png");
-        focus-circle: @image-url("../assets/buttons/lg-focus.png");
-        rest-icon: @image-url("../assets/buttons/menu-rest-icon.svg");
-        focus-icon: @image-url("../assets/buttons/menu-focus-icon.svg");
-        focus-shadow: @image-url("../assets/shadows/menu-focus-extra.png");
+        rest-circle: @image-url("../../../assets/buttons/menu-rest.png");
+        focus-circle: @image-url("../../../assets/buttons/lg-focus.png");
+        rest-icon: @image-url("../../../assets/buttons/menu-rest-icon.svg");
+        focus-icon: @image-url("../../../assets/buttons/menu-focus-icon.svg");
+        focus-shadow: @image-url("../../../assets/shadows/menu-focus-extra.png");
         shadow-x: -18 * root.u;
         shadow-y: -16 * root.u;
         shadow-width: 92 * root.u;
         shadow-height: 96 * root.u;
         shadow-alpha: root.menu-focus-t;
-        clicked => { root.toggle-side-menu(); }
+        clicked => { key-handler.toggle-side-menu(); }
     }
 
     status-bar := StatusBar {
@@ -555,21 +420,17 @@ export component MainWindow inherits Window {
 
     // Headings, above the tiles so that a focus shadow never darkens them.
     out property <string> quick-label: "Quick access";
-    Text {
+    SectionHeading {
         x: root.canvas-x + 64 * root.u;
         y: root.quick-label-y;
+        u: root.u;
         text: root.quick-label;
-        color: Theme.text;
-        font-size: 22 * root.u;
-        font-weight: 600;
     }
-    if root.grid-t > 0: Text {
+    if root.grid-t > 0: SectionHeading {
         x: root.canvas-x + 64 * root.u;
         y: root.canvas-y + 388 * root.u + root.all-shift;
+        u: root.u;
         text: "All apps";
-        color: Theme.text;
-        font-size: 22 * root.u;
-        font-weight: 600;
     }
 
     if root.tiles.length == 0: Text {
@@ -582,91 +443,35 @@ export component MainWindow inherits Window {
         horizontal-alignment: center;
     }
 
-    // Scroll-down affordance pill when more grid rows lie below.
-    if root.has-more-below && Elevation.live: Image {
-        x: root.canvas-x + (936 - 22) * root.u;
-        y: root.canvas-y + (1012 - 18) * root.u + root.all-shift;
-        width: 92 * root.u;
-        height: 70 * root.u;
-        source: @image-url("../assets/shadows/scroll-pill.png");
-        image-fit: fill;
-    }
-    if root.has-more-below: Rectangle {
-        x: root.canvas-x + (1920 - 48) / 2 * root.u;
-        y: root.canvas-y + 1012 * root.u + root.all-shift;
-        width: 48 * root.u;
-        height: 24 * root.u;
-        border-radius: 12 * root.u;
-        background: #141922b8;
-        border-width: 1 * root.u;
-        border-color: Theme.hairline;
-        Image {
-            x: (parent.width - 22 * root.u) / 2;
-            y: (parent.height - 22 * root.u) / 2;
-            width: 22 * root.u;
-            height: 22 * root.u;
-            source: @image-url("../assets/icons/chevron-down.svg");
-            colorize: Theme.text;
-        }
+    if root.has-more-below: ScrollHint {
+        x: 0px; y: 0px; width: root.width; height: root.height;
+        u: root.u;
+        canvas-x: root.canvas-x;
+        canvas-y: root.canvas-y;
+        all-shift: root.all-shift;
     }
 
-    // Action menu layers: nothing is dimmed. The full-window TouchArea draws
-    // nothing and keeps a click elsewhere from reaching the cards.
-    if root.menu-open: TouchArea {
-        x: 0px;
-        y: 0px;
-        width: root.width;
-        height: root.height;
-        scroll-event(event) => { accept }
-    }
-    if root.menu-open && Elevation.live: Image {
-        x: root.action-menu-x - 30 * root.u;
-        y: root.action-bubble-y - 20 * root.u;
-        width: 300 * root.u;
-        height: 220 * root.u;
-        source: root.action-menu-above
-            ? @image-url("../assets/shadows/action-menu-down.png")
-            : @image-url("../assets/shadows/action-menu-up.png");
-        image-fit: fill;
-    }
-    // The bubble, 1u larger on each side for its stroke.
-    if root.menu-open: Image {
-        x: root.action-menu-x - 1 * root.u;
-        y: root.action-bubble-y - 1 * root.u;
-        width: 242 * root.u;
-        height: 162 * root.u;
-        image-fit: fill;
-        source: root.action-menu-above
-            ? @image-url("../assets/popup/bubble-tip-down.svg")
-            : @image-url("../assets/popup/bubble-tip-up.svg");
-    }
-    if root.menu-open: ActionMenu {
-        x: root.action-menu-x;
-        y: root.action-menu-y;
+    // Action menu layers: nothing is dimmed.
+    if root.menu-open: ActionPopup {
+        x: 0px; y: 0px; width: root.width; height: root.height;
         u: root.u;
+        action-menu-x: root.action-menu-x;
+        action-menu-y: root.action-menu-y;
+        action-bubble-y: root.action-bubble-y;
+        above: root.action-menu-above;
         items: root.menu-items;
         selected: root.menu-selected;
-        item-hovered(index) => { root.menu-hovered(index); }
-        item-clicked(index) => { root.menu-clicked(index); }
+        item-hovered(i) => { root.menu-hovered(i); }
+        item-clicked(i) => { root.menu-clicked(i); }
     }
 
-    if root.toast != "": Rectangle {
+    if root.toast != "": Toast {
         x: root.canvas-x + 140 * root.u;
         y: root.canvas-y + 44 * root.u;
         width: 700 * root.u;
         height: 56 * root.u;
-        background: Theme.surface;
-        border-radius: 12 * root.u;
-        border-width: 1 * root.u;
-        border-color: Theme.divider;
-        Text {
-            x: 20 * root.u;
-            height: parent.height;
-            text: root.toast;
-            color: Theme.accent;
-            font-size: 18 * root.u;
-            vertical-alignment: center;
-        }
+        u: root.u;
+        text: root.toast;
     }
 
     if root.side-menu-open: TouchArea {

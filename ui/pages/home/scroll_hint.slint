@@ -1,0 +1,36 @@
+import { Theme, Elevation } from "../../theme.slint";
+
+// Scroll-down affordance pill when more grid rows lie below.
+export component ScrollHint {
+    in property <length> u;
+    in property <length> canvas-x;
+    in property <length> canvas-y;
+    in property <length> all-shift;
+
+    if Elevation.live: Image {
+        x: root.canvas-x + (936 - 22) * root.u;
+        y: root.canvas-y + (1012 - 18) * root.u + root.all-shift;
+        width: 92 * root.u;
+        height: 70 * root.u;
+        source: @image-url("../../../assets/shadows/scroll-pill.png");
+        image-fit: fill;
+    }
+    Rectangle {
+        x: root.canvas-x + (1920 - 48) / 2 * root.u;
+        y: root.canvas-y + 1012 * root.u + root.all-shift;
+        width: 48 * root.u;
+        height: 24 * root.u;
+        border-radius: 12 * root.u;
+        background: #141922b8;
+        border-width: 1 * root.u;
+        border-color: Theme.hairline;
+        Image {
+            x: (parent.width - 22 * root.u) / 2;
+            y: (parent.height - 22 * root.u) / 2;
+            width: 22 * root.u;
+            height: 22 * root.u;
+            source: @image-url("../../../assets/icons/chevron-down.svg");
+            colorize: Theme.text;
+        }
+    }
+}

@@ -1,0 +1,44 @@
+import { Elevation } from "../../theme.slint";
+import { ShadowRing } from "../../components/shadow.slint";
+import { MediaWidget } from "../../components/widget_card.slint";
+
+// The media card and its rest ring, faded as one layer.
+export component MediaWidgetLayer inherits Rectangle {
+    in property <length> u;
+    in property <length> card-width;
+    in property <length> card-height;
+    in property <float> alpha;
+    // The page is between Home and the grid, or on the grid.
+    in property <bool> moving;
+    in property <bool> focused;
+    in property <int> control;
+
+    clip: root.moving;
+    Rectangle {
+        opacity: root.alpha;
+        ShadowRing {
+            visible: Elevation.live && root.moving;
+            source: @image-url("../../../assets/shadows/widget-rest.png");
+            mask-width: 318;
+            mask-height: 318;
+            body-x: 15;
+            body-y: 11;
+            body-width: 288;
+            body-height: 288;
+            inset: 9;
+            target-x: (64 - 30) * root.u;
+            target-y: (64 - 22) * root.u;
+            target-width: 636 * root.u;
+            target-height: 636 * root.u;
+        }
+        MediaWidget {
+            x: 64 * root.u;
+            y: 64 * root.u;
+            width: root.card-width;
+            height: root.card-height;
+            u: root.u;
+            focused: root.focused;
+            control: root.control;
+        }
+    }
+}

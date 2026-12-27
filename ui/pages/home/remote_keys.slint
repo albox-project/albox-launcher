@@ -1,0 +1,154 @@
+// Remote and keyboard keys, turned into state changes and callbacks.
+export component RemoteKeys inherits FocusScope {
+    in-out property <bool> side-menu-open;
+    in-out property <[string]> menu-items;
+    in-out property <int> menu-selected;
+    in-out property <bool> pressed;
+    in property <bool> hamburger-focused;
+    in property <bool> grid-view;
+    in property <bool> widgets-focused;
+    in property <int> app-count;
+
+    callback move-focus(int); callback go-home(); callback go-back();
+    callback ok-pressed(); callback ok-released(); callback ok-canceled();
+    callback menu-clicked(int); callback side-menu-clicked(int);
+    callback widget-ok();
+    callback key-debug(string);
+
+    public function toggle-side-menu() {
+        self.cancel-tile-return();
+        root.side-menu-open = !root.side-menu-open;
+        root.menu-items = [];
+        if root.side-menu-open { root.menu-selected = 0; }
+        root.key-debug("drawer");
+    }
+
+    property <bool> return-owned-by-menu: false;
+    property <bool> return-owned-by-tile: false;
+    public function cancel-tile-return() {
+        if self.return-owned-by-tile {
+            self.return-owned-by-tile = false;
+            self.return-owned-by-menu = true;
+            root.ok-canceled();
+        }
+    }
+    // Forget an OK press whose release may never arrive.
+    function reset-ok() {
+        self.cancel-tile-return();
+        self.return-owned-by-menu = false;
+        self.return-owned-by-tile = false;
+        root.pressed = false;
+    }
+    changed has-focus => {
+        if !self.has-focus { self.reset-ok(); }
+    }
+    key-pressed(event) => {
+        if event.text == "m" || event.text == "M" || event.text == Key.Menu {
+            if !event.repeat { root.toggle-side-menu(); }
+            return accept;
+        }
+        if event.text == Key.Home {
+            if !event.repeat {
+                self.reset-ok();
+                root.go-home();
+            }
+            return accept;
+        }
+        if root.side-menu-open {
+            if event.text == Key.UpArrow { root.menu-selected = max(root.menu-selected - 1, 0); return accept; }
+            if event.text == Key.DownArrow { root.menu-selected = min(root.menu-selected + 1, 3); return accept; }
+            if event.text == Key.Return || event.text == " " {
+                if !event.repeat && !self.return-owned-by-menu && !self.return-owned-by-tile {
+                    self.return-owned-by-menu = true;
+                    self.return-owned-by-tile = false;
+                    root.side-menu-clicked(root.menu-selected);
+                }
+                return accept;
+            }
+            if event.text == Key.Escape || event.text == Key.Backspace { root.side-menu-open = false; root.key-debug("drawer"); return accept; }
+            return accept;
+        }
+        if root.menu-items.length > 0 {
+            if event.text == Key.UpArrow { root.menu-selected = max(root.menu-selected - 1, 0); return accept; }
+            if event.text == Key.DownArrow { root.menu-selected = min(root.menu-selected + 1, root.menu-items.length - 1); return accept; }
+            if event.text == Key.Return || event.text == " " {
+                if !event.repeat && !self.return-owned-by-menu && !self.return-owned-by-tile {
+                    self.return-owned-by-menu = true;
+                    self.return-owned-by-tile = false;
+                    root.menu-clicked(root.menu-selected);
+                }
+                return accept;
+            }
+            if event.text == Key.Escape || event.text == Key.Backspace { root.go-back(); return accept; }
+            return accept;
+        }
+        if event.text == Key.LeftArrow {
+            self.cancel-tile-return();
+            root.move-focus(0);
+            return accept;
+        }
+        if event.text == Key.RightArrow {
+            self.cancel-tile-return();
+            root.move-focus(1);
+            return accept;
+        }
+        if event.text == Key.UpArrow {
+            self.cancel-tile-return();
+            root.move-focus(2);
+            return accept;
+        }
+        if event.text == Key.DownArrow {
+            self.cancel-tile-return();
+            root.move-focus(3);
+            return accept;
+        }
+        if event.text == Key.Return || event.text == " " {
+            if root.hamburger-focused {
+                if !event.repeat && !self.return-owned-by-menu && !self.return-owned-by-tile {
+                    self.return-owned-by-menu = true;
+                    self.return-owned-by-tile = false;
+                    root.pressed = false;
+                    root.side-menu-open = true;
+                    root.menu-items = [];
+                    root.menu-selected = 0;
+                    root.key-debug("drawer");
+                }
+                return accept;
+            }
+            if !root.grid-view && root.widgets-focused {
+                if !event.repeat && !self.return-owned-by-menu && !self.return-owned-by-tile {
+                    self.return-owned-by-menu = true;
+                    root.widget-ok();
+                }
+                return accept;
+            }
+            if !event.repeat && !self.return-owned-by-menu && !self.return-owned-by-tile {
+                self.return-owned-by-tile = true;
+                root.pressed = true;
+                root.ok-pressed();
+            }
+            return accept;
+        }
+        if event.text == Key.Escape || event.text == Key.Backspace {
+            if root.hamburger-focused && !(root.grid-view && root.app-count == 0) {
+                // Back leaves the menu button the same way Down does.
+                root.move-focus(3);
+                return accept;
+            }
+            root.go-back();
+            return accept;
+        }
+        reject
+    }
+    key-released(event) => {
+        if event.text == Key.Return || event.text == " " {
+            if self.return-owned-by-tile && !root.side-menu-open && !root.hamburger-focused && !(!root.grid-view && root.widgets-focused) && root.menu-items.length == 0 {
+                root.ok-released();
+            }
+            self.return-owned-by-menu = false;
+            self.return-owned-by-tile = false;
+            root.pressed = false;
+        }
+        accept
+    }
+}
