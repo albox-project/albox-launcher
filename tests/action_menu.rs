@@ -1,5 +1,5 @@
 #![cfg(feature = "renderer-software")]
-//! The Apps screen action menu, the card badges and the favourites.
+//! The action menu of the grid and Home Quick access, the card badges and the favourites.
 use albox_launcher::controller::{self, LauncherHandles};
 use albox_launcher::dispatcher::{Command, Operation, Prefs, Update};
 use albox_launcher::model::catalog_tiles;
@@ -273,17 +273,25 @@ fn items_follow_section_and_state() {
     let ui = &app.ui;
     assert_eq!(app.quick(), "cabdef");
 
-    // Home has no menu: any press launches on release, however long.
+    // Home: a short press launches, a hold opens the menu.
     app.press(Key::Return);
-    advance(800);
-    assert_eq!((ui.get_menu_open(), app.sent()), (false, None));
+    advance(200);
     app.release(Key::Return);
     assert_eq!(app.sent(), Some((Operation::Launch, "c".into())));
-    assert_eq!(app.sent(), None);
-    ui.invoke_tile_context_menu(0);
-    ui.invoke_quick_context_menu(0);
-    assert!(!ui.get_menu_open());
     ui.set_mode(0);
+    app.hold();
+    assert!(ui.get_menu_open());
+    assert_eq!(app.items(), ["Start", "Remove from favorite", "Stop"]);
+    assert_eq!(app.sent(), None);
+    app.key(Key::Escape);
+    // All apps cards are hidden on Home; a Quick access card takes a right-click.
+    ui.invoke_tile_context_menu(0);
+    assert!(!ui.get_menu_open());
+    ui.invoke_quick_context_menu(1);
+    assert!(ui.get_menu_open());
+    assert_eq!(app.items(), ["Start", "Add to favorite", "Stop"]);
+    assert_eq!(app.focus(), (3, -1, 0));
+    app.key(Key::Escape);
 
     app.open_grid();
     let check = |row: Option<usize>, column: usize, middle: &str| {
@@ -859,4 +867,129 @@ fn the_focused_star_is_the_large_one() {
         .collect();
     let width = columns.last().unwrap() - columns[0] + 1;
     assert!(width >= 11, "focused star {width} wide");
+}
+
+#[test]
+fn home_quick_access_has_the_grid_menu() {
+    let app = start(1920, 1080, 8, "b", "c");
+    let ui = &app.ui;
+    assert_eq!(app.quick(), "cabdef");
+    assert_eq!(app.focus(), (3, -1, 2));
+
+    // Placement: always above the card, centred on its slot.
+    let place = |x: f32| {
+        let closed = app.render();
+        app.hold();
+        let open = app.render();
+        assert!(ui.get_menu_open() && ui.get_action_menu_above());
+        for (name, got, want) in [
+            ("x", ui.get_action_menu_x(), x),
+            ("y", ui.get_action_menu_y(), 690.0),
+            ("bubble y", ui.get_action_bubble_y(), 690.0),
+        ] {
+            assert!((got - want).abs() < 0.25, "{name}: {got} {want}");
+        }
+        // The arrow points down at the card, none on the far side.
+        for y in [690.0 + 153.0, 690.0 + 157.0] {
+            let c = open.rgb(x + 120.0, y);
+            assert!(near(c, FILL, 3), "no arrow at {x} {y}: {c:?}");
+        }
+        assert!(!near(open.rgb(x + 120.0, 687.0), FILL, 3));
+        assert!(near(open.rgb(x + 40.0, 836.0), FILL, 3), "popup short");
+        let edge = (ui.get_owner_x() - 22.0, ui.get_owner_y() + 40.0);
+        assert!(
+            near(open.rgb(edge.0, edge.1), closed.rgb(edge.0, edge.1), 2),
+            "owner {:?} {:?}",
+            open.rgb(edge.0, edge.1),
+            closed.rgb(edge.0, edge.1)
+        );
+        app.key(Key::Escape);
+    };
+    place(80.0);
+    for _ in 0..5 {
+        app.key(Key::RightArrow);
+    }
+    place(1600.0);
+
+    // Picks go to the app of the card, and close the menu.
+    let pick = |row: usize| {
+        app.hold();
+        assert!(ui.get_menu_open());
+        for _ in 0..row {
+            app.key(Key::DownArrow);
+        }
+        app.key(Key::Return);
+        assert!(!ui.get_menu_open(), "every pick closes the menu");
+    };
+    app.key(Key::Home);
+    pick(0);
+    assert_eq!(app.sent(), Some((Operation::Launch, "c".into())));
+    ui.set_mode(0);
+    pick(2);
+    assert_eq!(app.sent(), None, "Stop on a stopped app");
+    app.key(Key::RightArrow);
+    app.key(Key::RightArrow);
+    pick(2);
+    assert_eq!(app.sent(), Some((Operation::Stop, "b".into())));
+
+    // A pick on the default slot keeps the focus on its app.
+    app.key(Key::Home);
+    pick(1);
+    assert_eq!(app.sent(), Some((Operation::RemoveFavorite, "c".into())));
+    assert_eq!(app.quick(), "abcdef");
+    assert_eq!((ui.get_focus_zone(), ui.get_focused_index()), (3, 2));
+    app.key(Key::RightArrow);
+    pick(1);
+    assert_eq!(app.sent(), Some((Operation::AddFavorite, "d".into())));
+    assert_eq!(app.quick(), "dabcef");
+    assert_eq!((ui.get_focus_zone(), ui.get_focused_index()), (3, 3));
+    app.hold();
+    assert!((ui.get_action_menu_x() - 80.0).abs() < 0.25);
+
+    // Close keys.
+    let focus = app.focus();
+    app.key(Key::Escape);
+    assert_eq!(
+        (ui.get_menu_open(), app.focus(), app.sent()),
+        (false, focus, None)
+    );
+    app.key(Key::RightArrow);
+    app.hold();
+    app.key(Key::Home);
+    assert!(!ui.get_menu_open() && !ui.get_grid_view());
+    assert_eq!((ui.get_focus_zone(), ui.get_focused_index()), (3, 3));
+    app.hold();
+    app.key(Key::Menu);
+    assert!(!ui.get_menu_open() && ui.get_side_menu_open());
+    app.key(Key::Menu);
+    assert!(!ui.get_side_menu_open() && !ui.get_menu_open());
+
+    // The hold of a remote: repeats and the release pick nothing.
+    app.press(Key::Return);
+    advance(HOLD);
+    app.repeat(Key::Return);
+    app.release(Key::Return);
+    assert!(ui.get_menu_open());
+    assert_eq!(app.sent(), None);
+    app.key(Key::Escape);
+
+    // The grid's Quick access slot does not move the Home menu after Back.
+    app.key(Key::RightArrow);
+    app.open_grid();
+    app.grid_to(None, 3);
+    app.key(Key::Escape);
+    advance(400);
+    assert!(!ui.get_grid_view());
+    assert_eq!(ui.get_focused_index(), 0, "Home slot 1, app a");
+    app.hold();
+    let x = ui.get_action_menu_x();
+    assert!((x - 384.0).abs() < 0.25, "{x}");
+    app.key(Key::Escape);
+
+    // A hold on the widget opens nothing.
+    app.key(Key::UpArrow);
+    assert_eq!(ui.get_focus_zone(), 1);
+    app.hold();
+    assert!(!ui.get_menu_open());
+    assert_eq!(ui.get_widget_control(), 1);
 }

@@ -194,6 +194,21 @@ impl LauncherHandles {
         self.home_apps_last_focus.set(k);
         self.state.set(self.quick_app(k));
         window.set_focused_index(self.state.get() as i32);
+        window.set_home_menu_slot(k as i32);
+    }
+
+    /// Open the action menu of the focused app: a grid card, or on Home a Quick
+    /// access card.
+    fn open_menu(&self, window: &MainWindow) {
+        if !window.get_grid_view() {
+            let Some(k) = self.quick_position(self.state.get()) else {
+                return;
+            };
+            window.set_home_menu_slot(k as i32);
+        }
+        window.set_menu_items(menu_model(&self.menu_items_for(self.state.get())));
+        window.set_menu_selected(0);
+        self.log_menu_open();
     }
 
     fn is_favorite(&self, id: &str) -> bool {
@@ -855,10 +870,9 @@ fn wire_actions(
             held.set(true);
             fired.set(false);
             if let Some(w) = weak.upgrade() {
-                // The action menu exists on the Apps screen only.
-                if w.get_grid_view() {
-                    start_hold_timer(&h, weak.clone());
-                }
+                // The action menu exists in the grid and on the Home Quick access
+                // row; the menu button and the widget never send ok-pressed.
+                start_hold_timer(&h, weak.clone());
                 w.set_pressed(true);
             }
         });
@@ -905,9 +919,7 @@ fn start_hold_timer(handles: &Rc<LauncherHandles>, weak: slint::Weak<MainWindow>
             }
             h.hold_fired.set(true);
             if !h.tiles.borrow().is_empty() {
-                w.set_menu_items(menu_model(&h.menu_items_for(h.state.get())));
-                w.set_menu_selected(0);
-                h.log_menu_open();
+                h.open_menu(&w);
             }
         },
     );
@@ -1006,15 +1018,14 @@ fn wire_pointer_and_menus(
         let weak = window.as_weak();
         let context_menu = move |index: i32| {
             if let Some(w) = weak.upgrade() {
-                if w.get_side_menu_open() || !w.get_grid_view() {
+                // All apps cards are hidden on Home.
+                if w.get_side_menu_open() || (!quick && !w.get_grid_view()) {
                     return;
                 }
                 h.cancel_hold(&w);
                 h.focus_tile(&w, index.max(0) as usize, quick);
-                w.set_menu_items(menu_model(&h.menu_items_for(h.state.get())));
-                w.set_menu_selected(0);
                 h.log_focus(&w);
-                h.log_menu_open();
+                h.open_menu(&w);
             }
         };
         if quick {
@@ -1052,6 +1063,8 @@ fn wire_pointer_and_menus(
                     Operation::AddFavorite
                 };
                 // Badges and Quick access change now, before the save is answered.
+                // The pick is the user's own: Home focus follows the app.
+                h.focus_is_default.set(false);
                 h.set_prefs(&w, prefs);
                 h.save_log.set(Some(None));
                 queue(&sender, &w, &h.toast_timer, &h.debug, op, &tile.id);

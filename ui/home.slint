@@ -16,6 +16,8 @@ export component MainWindow inherits Window {
     in property <[int]> quick-apps: [];
     // Grid only: the focused Quick access slot, -1 in All apps.
     in-out property <int> quick-slot: -1;
+    // Home only: the Quick access slot of the menu's owner, set by the controller.
+    in property <int> home-menu-slot: 0;
     in-out property <int> focused-index: 0;
     in property <string> clock-text: "9:41";
     in property <string> date-text: "Sat 26 Dec";
@@ -160,11 +162,13 @@ export component MainWindow inherits Window {
     callback quick-context-menu(int);
     callback key-debug(string);
 
-    // The action menu of a grid card, and where it goes (values in u).
+    // The action menu of a grid or Home Quick access card, and where it goes (values in u).
     out property <bool> menu-open: root.menu-items.length > 0 && !root.side-menu-open;
-    out property <int> owner-column: root.quick-focused ? root.quick-slot : mod(root.focused-index, 6);
+    out property <int> owner-column: !root.grid-view ? root.home-menu-slot
+        : root.quick-focused ? root.quick-slot : mod(root.focused-index, 6);
     out property <length> owner-x: root.row-x + root.owner-column * root.tile-pitch;
-    out property <length> owner-y: root.quick-focused ? root.quick-y : root.tile-y(root.focused-index);
+    out property <length> owner-y: !root.grid-view || root.quick-focused
+        ? root.quick-y : root.tile-y(root.focused-index);
     // The popup is centred on the focused card, 14u below or above it.
     out property <bool> action-menu-above: root.owner-y + (182 + 150) * root.u > root.canvas-y + (1080 - 44) * root.u;
     out property <length> action-menu-x: max(root.canvas-x + 64 * root.u,
