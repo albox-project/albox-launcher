@@ -166,7 +166,7 @@ impl App {
     fn key(&self, k: Key) {
         self.press(k);
         self.release(k);
-        advance(400);
+        advance(490);
     }
 
     fn open_grid(&self) {
@@ -713,7 +713,7 @@ fn badges_follow_state_and_the_card() {
 
     // The row carries its badges to the grid, and All apps rises with them.
     app.ui.invoke_side_menu_clicked(1);
-    advance(190);
+    advance(240);
     let frame = app.render();
     let y = ui.get_quick_y();
     assert!(y > 182.0 && y < row_y, "mid travel: {y}");
@@ -723,7 +723,7 @@ fn badges_follow_state_and_the_card() {
     );
     // Slot 0 takes the grid focus; slot 1 (c) is the resting favourite.
     assert!(app.star(&frame, (368.0, y), false), "star travels");
-    advance(90);
+    advance(114);
     let frame = app.render();
     let rise = ui.get_all_shift();
     assert!(rise > 0.0 && 438.0 + rise < 1060.0, "mid rise: {rise}");

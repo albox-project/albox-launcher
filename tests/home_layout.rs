@@ -42,7 +42,7 @@ fn advance(delta: u64) {
 }
 
 fn settle() {
-    advance(400);
+    advance(490);
 }
 
 fn press(w: &MinimalSoftwareWindow, k: Key) {
@@ -837,7 +837,7 @@ fn live_shadow_pixels_stay_under_the_cap() {
     app.tap(Key::DownArrow);
     rest();
     app.open_grid_by_keys();
-    advance(190);
+    advance(240);
     let mut grid_open = vec![
         "drawer-edge",
         "drawer-row-focus",
@@ -2179,10 +2179,10 @@ fn home_tiles_have_one_cached_rest_shadow_each() {
     }
 
     app.open_grid_by_keys();
-    advance(50);
+    advance(63);
     let frames = lit(&app);
     let y = ui.get_quick_y();
-    assert_approx("row at 50 ms", y, ui.get_row_y());
+    assert_approx("row at 63 ms", y, ui.get_row_y());
     let mut checked = 0;
     for k in 2..6 {
         let points = under_tile(x(k), y);
@@ -2323,23 +2323,23 @@ fn tile_rest_shadows_follow_the_push_once() {
     app.open_grid_by_keys();
     let mut at = 0;
     let mut last = None;
-    // All apps starts to rise at 152 ms and is below the canvas until later.
-    for time in [1, 50, 150, 160, 170, 190, 330, 379, 380, 780] {
+    // All apps starts to rise at 192 ms and is below the canvas until later.
+    for time in [1, 63, 189, 202, 215, 240, 417, 479, 480, 880] {
         advance(time - at);
         at = time;
         let frames = lit(&app);
         let [row, all] = pushed_rest_shadows(&app, &frames, &format!("open {time}"));
         match time {
-            1 | 50 | 150 | 160 | 170 | 190 => assert!(row >= 3 && all == 0),
+            1 | 63 | 189 | 202 | 215 | 240 => assert!(row >= 3 && all == 0),
             _ => assert!(row >= 4 && all >= 15),
         }
         // Live rings give way to cached ones without a visible step.
         match time {
-            379 => last = Some(app.render()),
-            380 | 780 => assert_same_frame(last.as_ref().unwrap(), &frames.on, time),
+            479 => last = Some(app.render()),
+            480 | 880 => assert_same_frame(last.as_ref().unwrap(), &frames.on, time),
             _ => {}
         }
-        if time == 190 {
+        if time == 240 {
             // No ghost of the cached rings at the settled All apps row 1.
             let mut checked = 0;
             for i in 0..6 {
@@ -2357,14 +2357,14 @@ fn tile_rest_shadows_follow_the_push_once() {
     app.render();
     app.tap(Key::Home);
     let mut at = 0;
-    for time in [0, 1, 190, 379, 380, 780] {
+    for time in [0, 1, 240, 479, 480, 880] {
         advance(time - at);
         at = time;
         let frames = lit(&app);
         let [row, all] = pushed_rest_shadows(&app, &frames, &format!("close {time}"));
         match time {
             0 | 1 => assert!(row >= 4 && all >= 15),
-            190 => assert!(row >= 3 && all == 0),
+            240 => assert!(row >= 3 && all == 0),
             _ => assert!(row >= 4 && all == 0),
         }
     }
@@ -2444,7 +2444,7 @@ fn ink_span(columns: &[usize]) -> usize {
 fn motion_block_holds_the_proposal() {
     let app = start(1920, 1080, 6);
     let motion = app.ui.global::<Motion<'_>>();
-    assert_eq!(motion.get_grid_total(), 380);
+    assert_eq!(motion.get_grid_total(), 480);
     assert_eq!(motion.get_widget_fade_end(), 0.4);
     assert_eq!(motion.get_quick_start(), 0.2);
     assert_eq!(motion.get_quick_end(), 0.8);
@@ -2481,15 +2481,15 @@ fn home_to_grid_moves_in_three_parts() {
     app.open_grid_by_keys();
     let mut at = 0;
     let (mut early, mut late) = (0.0, 0.0);
-    for ms in [0u64, 76, 152, 228, 304, 380] {
+    for ms in [0u64, 96, 192, 288, 384, 480] {
         advance(ms - at);
         at = ms;
-        assert_motion(ui, ms as f32 / 380.0, &format!("open {ms} ms"));
+        assert_motion(ui, ms as f32 / 480.0, &format!("open {ms} ms"));
         let frame = app.render();
         match ms {
-            76 => early = frame.luma(600.0, 500.0),
-            152 => late = frame.luma(600.0, 500.0),
-            228 => {
+            96 => early = frame.luma(600.0, 500.0),
+            192 => late = frame.luma(600.0, 500.0),
+            288 => {
                 for k in 1..6usize {
                     let x = 64.0 + 304.0 * k as f32 + 136.0;
                     assert_eq!(frame.rgb(x, ui.get_quick_y() + 27.0), fill(k), "row {k}");
@@ -2501,7 +2501,7 @@ fn home_to_grid_moves_in_three_parts() {
             _ => {}
         }
     }
-    println!("widget luma: home {home:.1}, 76 ms {early:.1}, 152 ms {late:.1}");
+    println!("widget luma: home {home:.1}, 96 ms {early:.1}, 192 ms {late:.1}");
     assert!((home - late).abs() >= 10.0, "the probe point shows no card");
     assert!(
         (home.min(late) + 2.0..=home.max(late) - 2.0).contains(&early),
@@ -2564,7 +2564,7 @@ fn the_focused_tile_keeps_its_shadow_into_the_grid() {
         }
     }
     let mut at = 1;
-    for ms in [1, 76, 152, 228, 304] {
+    for ms in [1, 96, 192, 288, 384] {
         advance(ms - at);
         at = ms;
         assert_eq!(
@@ -2573,8 +2573,8 @@ fn the_focused_tile_keeps_its_shadow_into_the_grid() {
             "{ms} ms"
         );
     }
-    advance(400 - at);
-    assert_same_frame(&grid, &app.render(), 400);
+    advance(490 - at);
+    assert_same_frame(&grid, &app.render(), 490);
 }
 
 #[test]
@@ -2589,27 +2589,27 @@ fn grid_to_home_runs_in_reverse() {
     app.tap(Key::Escape);
     advance(1);
     assert!(ui.get_has_more_below(), "the pill left at once");
-    advance(29);
+    advance(37);
     let y = 1012.0 + ui.get_all_shift() + 12.0;
     assert_ne!(app.render().rgb(940.0, y), rest.rgb(940.0, y), "no pill");
-    let mut at = 30;
-    for ms in [76u64, 152, 228, 304, 380] {
+    let mut at = 38;
+    for ms in [96u64, 192, 288, 384, 480] {
         advance(ms - at);
         at = ms;
-        assert_motion(ui, 1.0 - ms as f32 / 380.0, &format!("close {ms} ms"));
-        if ms == 152 {
+        assert_motion(ui, 1.0 - ms as f32 / 480.0, &format!("close {ms} ms"));
+        if ms == 192 {
             let frame = app.render();
             let columns = label_ink(&frame, 310);
             assert!(ink_span(&columns) >= 110, "{columns:?}");
             assert!(label_ink(&frame, 814).is_empty());
         }
     }
-    advance(400 - at);
+    advance(490 - at);
     assert_eq!((ui.get_focus_zone(), ui.get_focused_index()), (3, 2));
     let frame = app.render();
     assert_eq!(frame.rgb(964.0, 945.0), fill(2));
     assert_ne!(frame.rgb(356.0, 945.0), fill(0));
-    assert_same_frame(&rest, &frame, 400);
+    assert_same_frame(&rest, &frame, 490);
 }
 
 /// Sample every 20 ms until the change ends: the row and All apps only go one
@@ -2619,7 +2619,7 @@ fn run_on(app: &App, up: bool, what: &str) {
     let end = if up { 1.0 } else { 0.0 };
     let (mut y, mut alpha, mut shift) =
         (ui.get_quick_y(), ui.get_widget_alpha(), ui.get_all_shift());
-    for step in 1..=20 {
+    for step in 1..=25 {
         advance(20);
         let now = (ui.get_quick_y(), ui.get_widget_alpha(), ui.get_all_shift());
         if up {
@@ -2645,7 +2645,7 @@ fn run_on(app: &App, up: bool, what: &str) {
         }
         (y, alpha, shift) = now;
     }
-    assert_eq!(ui.get_grid_t(), end, "{what}: not finished in 400 ms");
+    assert_eq!(ui.get_grid_t(), end, "{what}: not finished in 500 ms");
 }
 
 fn assert_home_at(app: &App, index: i32, what: &str) {
@@ -2666,7 +2666,7 @@ fn interrupted_change_ends_in_place() {
     let ui = &app.ui;
 
     app.open_grid_by_keys();
-    advance(114);
+    advance(144);
     app.tap(Key::Escape);
     run_on(&app, false, "Back while opening");
     assert_home_at(&app, 0, "Back while opening");
@@ -2674,7 +2674,7 @@ fn interrupted_change_ends_in_place() {
     app.key(Key::RightArrow);
     app.key(Key::RightArrow);
     app.open_grid_by_keys();
-    advance(114);
+    advance(144);
     app.tap(Key::Home);
     run_on(&app, false, "Home while opening");
     assert_home_at(&app, 0, "Home while opening");
@@ -2682,7 +2682,7 @@ fn interrupted_change_ends_in_place() {
     app.open_grid_by_keys();
     settle();
     app.tap(Key::Escape);
-    advance(114);
+    advance(144);
     ui.invoke_side_menu_clicked(1);
     run_on(&app, true, "Apps while closing");
     assert!(ui.get_grid_view());
@@ -2727,7 +2727,7 @@ fn home_key_from_every_screen() {
     let ui = &app.ui;
     let home = |what: &str| {
         app.tap(Key::Home);
-        advance(400);
+        advance(490);
         assert_default_focus(&app, what);
     };
     let keys = |list: &[Key]| {
@@ -2794,18 +2794,18 @@ fn home_key_from_every_screen() {
     home("Home itself");
 
     app.open_grid_by_keys();
-    advance(114);
+    advance(144);
     home("during the change");
 
     grid();
     keys(&[Menu]);
     ui.invoke_side_menu_clicked(0);
-    advance(400);
+    advance(490);
     assert_default_focus(&app, "menu Home from the grid");
 
     keys(&[Right, Right, Right, Menu]);
     ui.invoke_side_menu_clicked(0);
-    advance(400);
+    advance(490);
     assert_default_focus(&app, "menu Home from Home");
 
     app.snapshot(0);
@@ -2848,15 +2848,15 @@ fn empty_slots_fade_and_grid_parts_rise() {
     };
     let home = col(&app.render());
     app.open_grid_by_keys();
-    advance(76);
+    advance(96);
     let mid = col(&app.render());
-    advance(76);
+    advance(96);
     let gone = col(&app.render());
     let sum = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| (a - b).abs()).sum::<f32>();
     let r = sum(&mid, &gone) / sum(&home, &gone);
     assert!((r - 0.5).abs() < 0.2, "empty slots do not fade: {r}");
-    // All apps heading and pill at 228 ms
-    advance(76);
+    // All apps heading and pill at 288 ms
+    advance(96);
     let f = app.render();
     let ink = |f: &Frame, x: std::ops::Range<usize>, y: f32| {
         (y as usize..y as usize + 30).any(|y| {
@@ -3006,9 +3006,9 @@ fn widget_rest_shadow_fades_with_the_card() {
     app.open_grid_by_keys();
     advance(1);
     let full = darkening();
-    advance(75);
+    advance(95);
     let half = darkening();
-    advance(76);
+    advance(96);
     let gone = darkening();
     assert!(full >= 4.0, "no shadow as the change starts: {full}");
     assert!(
@@ -3028,7 +3028,7 @@ fn all_apps_tile_keeps_its_focus_while_it_rises() {
     app.key(Key::RightArrow);
     app.key(Key::Escape);
     app.open_grid_by_keys();
-    advance(228);
+    advance(288);
     assert_eq!((ui.get_focus_zone(), ui.get_focused_index()), (5, 1));
     // Left of the rest rect, inside the grown body.
     let (x, y) = (ui.invoke_tile_x(1) - 18.0, ui.invoke_tile_y(1) + 27.0);

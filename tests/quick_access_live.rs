@@ -134,7 +134,7 @@ impl App {
     fn key(&self, k: Key) {
         self.press(k);
         self.release(k);
-        advance(400);
+        advance(490);
     }
 
     fn open_grid(&self) {

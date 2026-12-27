@@ -96,7 +96,7 @@ fn shots() {
     shot(&w, "6-drawer");
     k(Key::DownArrow);
     k(Key::Return);
-    adv(190);
+    adv(240);
     shot(&w, "7-grid-mid");
     adv(600);
     shot(&w, "8-grid");
