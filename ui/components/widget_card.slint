@@ -13,7 +13,8 @@ export component EmptyWidgetSlot inherits Rectangle {
 
 /// Populated background-audio widget (Slot 1 on Home).
 /// Level 1 shows the 4u Amber Signal border and the focus shadow; the card never
-/// scales. Level 2 (`control` 0..2) highlights one playback button.
+/// scales. Level 2 (`control` 0..2) keeps that border and highlights one playback
+/// button.
 export component MediaWidget inherits Rectangle {
     in property <length> u;
     in property <bool> focused: false;
@@ -65,8 +66,8 @@ export component MediaWidget inherits Rectangle {
         height: root.height;
         border-radius: root.sc(18);
         background: #141922;
-        border-width: root.level2 ? root.sc(1) : root.mix(1, 4);
-        border-color: root.level2 ? #f4f6fa33 : root.blend(Theme.hairline-14, #f5a524eb, root.focus-t);
+        border-width: root.mix(1, 4);
+        border-color: root.blend(Theme.hairline-14, #f5a524eb, root.focus-t);
 
         // Equaliser bars
         for bar[k] in [

@@ -727,6 +727,41 @@ fn media_controls_follow_ok_left_right_back() {
 }
 
 #[test]
+fn media_border_stays_lit_on_inner_focus() {
+    let app = start(3840, 2160, 20);
+    app.key(Key::UpArrow);
+    advance(400);
+    let (x, y, w) = (
+        app.ui.get_card_x(),
+        app.ui.get_card_y(),
+        app.ui.get_card_width(),
+    );
+    // 2 and 6 px inside the top, left and right edges, at mid side.
+    let probes = |frame: Frame| {
+        [2.0, 6.0].map(|d| {
+            [
+                (x + w / 2.0, y + d),
+                (x + d, y + w / 2.0),
+                (x + w - 1.0 - d, y + w / 2.0),
+            ]
+            .map(|(px, py)| frame.rgb(px, py))
+        })
+    };
+    let level1 = probes(app.render_without_shadows(false));
+    for p in level1.as_flattened() {
+        assert!(amber(*p), "level 1: {level1:?}");
+    }
+    app.key(Key::Return);
+    assert_eq!(app.ui.get_widget_control(), 1);
+    advance(400);
+    let level2 = probes(app.render_without_shadows(false));
+    for (a, b) in level1.as_flattened().iter().zip(level2.as_flattened()) {
+        let same = a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 2);
+        assert!(amber(*b) && same, "level 2: {level2:?}, level 1: {level1:?}");
+    }
+}
+
+#[test]
 fn drawer_covers_the_focused_tile() {
     let app = start(1920, 1080, 20);
     app.open_grid_by_keys();
