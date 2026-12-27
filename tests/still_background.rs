@@ -111,7 +111,7 @@ fn hidden_grid_tile_takes_no_click() {
     let click = |ui: &MainWindow| {
         let position = LogicalPosition::new(
             ui.invoke_tile_x(6) + ui.get_tile_width() / 2.0,
-            ui.invoke_tile_y(6) + 77.0 * ui.get_u(),
+            ui.get_grid_row1_y() + ui.get_grid_row_pitch() + 77.0 * ui.get_u(),
         );
         window.dispatch_event(WindowEvent::PointerMoved { position });
         window.dispatch_event(WindowEvent::PointerPressed {

@@ -28,7 +28,9 @@ export component AppTile inherits Rectangle {
     in property <TileView> data;
     in property <length> u;
     in property <bool> focused: false;
-    in property <bool> grid-shadow: false;
+    // 0 draws the Home focus shadow, 1 the grid one; in between both, crossed (the
+    // Quick access row passes it its travel).
+    in property <float> grid-mix: 0;
     callback hovered();
     callback clicked();
     callback scrolled(length);
@@ -45,16 +47,16 @@ export component AppTile inherits Rectangle {
     width: 272 * root.u;
     height: 154 * root.u;
 
-    ShadowRing {
-        visible: root.focus-t > 0 && Elevation.live;
-        alpha: root.focus-t;
-        source: root.grid-shadow
-            ? @image-url("../../assets/shadows/tile-grid-focus.png")
+    for grid in [false, true]: ShadowRing {
+        property <float> share: grid ? root.grid-mix : 1 - root.grid-mix;
+        visible: root.focus-t > 0 && self.share > 0 && Elevation.live;
+        alpha: root.focus-t * self.share;
+        source: grid ? @image-url("../../assets/shadows/tile-grid-focus.png")
             : @image-url("../../assets/shadows/tile-home-focus.png");
-        mask-width: root.grid-shadow ? 194 : 208;
-        mask-height: root.grid-shadow ? 125 : 139;
-        body-x: root.grid-shadow ? 17 : 24;
-        body-y: root.grid-shadow ? 12 : 17;
+        mask-width: grid ? 194 : 208;
+        mask-height: grid ? 125 : 139;
+        body-x: grid ? 17 : 24;
+        body-y: grid ? 12 : 17;
         body-width: 160;
         body-height: 91;
         inset: 7;

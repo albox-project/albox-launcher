@@ -52,12 +52,12 @@ fn fourteen_tiles_page_and_resize_without_losing_focus() {
             running: HashSet::new(),
         },
     );
-    for _ in 0..7 {
+    for _ in 0..1 {
         window.dispatch_event(WindowEvent::KeyPressed {
             text: Key::RightArrow.into(),
         });
     }
-    assert_eq!(ui.get_focused_index(), 7);
+    assert_eq!(ui.get_focused_index(), 1);
     settle();
     for (w, h) in [
         (1920usize, 1080usize),
@@ -70,8 +70,7 @@ fn fourteen_tiles_page_and_resize_without_losing_focus() {
             !window.has_active_animations(),
             "{w}x{h}: resize started an animation"
         );
-        assert_eq!(ui.get_page_start(), 6);
-        assert_eq!(ui.get_focused_index(), 7);
+        assert_eq!(ui.get_focused_index(), 1);
         assert!(ui.get_row_x() + ui.get_row_width() <= w as f32 + 0.1);
         let mut pixels = vec![PremultipliedRgbaColor::default(); w * h];
         window.draw_if_needed(|renderer| {

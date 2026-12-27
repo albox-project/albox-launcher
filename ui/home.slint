@@ -1,4 +1,4 @@
-import { Theme, Elevation } from "theme.slint";
+import { Theme, Elevation, Motion } from "theme.slint";
 import { ShadowRing, StatusShadow, TileRestShadow } from "components/shadow.slint";
 import { TileView, AppTile } from "components/tile.slint";
 import { RoundButton } from "components/round_button.slint";
@@ -37,17 +37,8 @@ export component MainWindow inherits Window {
     in property <bool> status-bluetooth: true;
     in property <bool> status-wifi: true;
     in property <bool> status-ethernet: false;
-    // Apps-row focus, remembered while the grid is open.
-    in property <int> home-anchor: 0;
-    property <int> home-index: root.grid-view ? root.home-anchor : root.focused-index;
-
     // Six-column 4K÷2 geometry in 1920×1080 logical units.
     out property <int> columns: 6;
-    out property <int> page-start: floor(max(0, root.home-index) / 6) * 6;
-    // page-start as the cached home backdrop reads it: set only when the page
-    // changes, so a focus move inside a page leaves the cached layer valid.
-    property <int> rest-page-start: 0;
-    changed page-start => { root.rest-page-start = root.page-start; }
     in-out property <int> grid-scroll-row: 0;
     out property <int> grid-visible-rows: 3;
     out property <length> u: min(root.width / 1920, root.height / 1080);
@@ -106,21 +97,32 @@ export component MainWindow inherits Window {
 
     // Motion state: unit-less floats only so resizing never starts an animation.
     out property <float> grid-t: root.grid-view ? 1 : 0;
-    animate grid-t { duration: 380ms; easing: ease-in-out; }
+    animate grid-t { duration: Motion.grid-total; easing: linear; }
     // grid-t == 1 as the cached wallpaper layer reads it: set only here, so a
-    // push frame does not redraw that layer. Nothing inside a cached layer may
-    // read grid-t itself.
+    // frame of the change does not redraw that layer. Nothing inside a cached
+    // layer may read grid-t itself.
     property <bool> grid-settled: false;
     changed grid-t => { root.grid-settled = root.grid-t == 1; }
-    // The home/grid push: home leaves upwards, the grid enters from below.
-    out property <length> home-shift: -1080 * root.u * root.grid-t;
-    property <length> grid-shift: 1080 * root.u * (1 - root.grid-t);
+    pure function phase(t: float, a: float, b: float) -> float {
+        let p = max(0, min(1, (t - a) / (b - a)));
+        p * p * (3 - 2 * p)
+    }
+    out property <float> widget-alpha: 1 - root.phase(root.grid-t, 0, Motion.widget-fade-end);
+    out property <float> quick-p: root.phase(root.grid-t, Motion.quick-start, Motion.quick-end);
+    out property <float> all-p: root.phase(root.grid-t, Motion.all-start, 1);
+    // The one Quick access row and its label, Home place to grid place.
+    out property <length> quick-y: root.row-y + (root.grid-quick-y - root.row-y) * root.quick-p;
+    out property <length> quick-label-y: root.canvas-y + (812 + (132 - 812) * root.quick-p) * root.u;
+    // All apps (heading, rows, rings, scroll pill) rise from just below the canvas:
+    // the heading (388u) starts at 1080u.
+    out property <length> all-shift: (1080 - 388) * root.u * (1 - root.all-p);
     out property <float> drawer-t: root.side-menu-open ? 1 : 0;
     animate drawer-t { duration: 340ms; easing: ease-out; }
     property <float> drawer-from: -1;
     out property <length> drawer-x: root.menu-x + root.drawer-from * (1 - root.drawer-t) * root.menu-width;
 
-    property <bool> has-more-below: root.grid-view && (root.grid-scroll-row + root.grid-visible-rows) * 6 < root.tiles.length;
+    // The pill stays while All apps slides away on the way back.
+    out property <bool> has-more-below: root.grid-t > 0 && (root.grid-scroll-row + root.grid-visible-rows) * 6 < root.tiles.length;
 
     // From the first frame until one second later, the moving copy of the still home is
     // drawn unseen below the still one, so that the first grid_open finds its layers.
@@ -131,18 +133,15 @@ export component MainWindow inherits Window {
         triggered => { root.warming = false; }
     }
 
-    pure public function tile-in-home(i: int) -> bool {
-        i >= root.page-start && i < root.page-start + 6
-    }
     pure public function tile-in-grid(i: int) -> bool {
         floor(i / 6) >= root.grid-scroll-row && floor(i / 6) < root.grid-scroll-row + root.grid-visible-rows
     }
-    // Current top-left of All apps tile i, the push included.
+    // Current top-left of All apps tile i, the rise included.
     pure public function tile-x(i: int) -> length {
         root.row-x + mod(i, 6) * root.tile-pitch
     }
     pure public function tile-y(i: int) -> length {
-        root.grid-row1-y + (floor(i / 6) - root.grid-scroll-row) * root.grid-row-pitch + root.grid-shift
+        root.grid-row1-y + (floor(i / 6) - root.grid-scroll-row) * root.grid-row-pitch + root.all-shift
     }
 
     callback move-focus(int); callback activate(); callback go-back(); callback go-home();
@@ -266,7 +265,7 @@ export component MainWindow inherits Window {
                 return accept;
             }
             if event.text == Key.Escape || event.text == Key.Backspace {
-                if root.hamburger-focused {
+                if root.hamburger-focused && !(root.grid-view && root.tiles.length == 0) {
                     // Back leaves the menu button the same way Down does.
                     root.move-focus(3);
                     return accept;
@@ -290,9 +289,9 @@ export component MainWindow inherits Window {
     }
 
     // Dual-layer cached static home backdrop (wallpaper, rest shadows of the
-    // menu button, status pill, widget and app tiles, empty widget slots, "Apps"
-    // heading). The moving copy follows the push and also holds the settled
-    // grid's rest shadows in its wallpaper layer.
+    // menu button, status pill, widget and app tiles, empty widget slots). The
+    // moving copy follows the change and also holds the settled grid's rest
+    // shadows in its wallpaper layer.
     for moving in [true, false]: Rectangle {
         x: 0px; y: 0px; width: 0px; height: 0px;
         visible: moving ? root.grid-t > 0 || root.warming : root.grid-t == 0;
@@ -332,7 +331,7 @@ export component MainWindow inherits Window {
                 }
                 // Grid rest shadows at their settled place, cached in the moving copy's
                 // wallpaper layer. Read only grid-settled, the scroll row, the catalogue
-                // and geometry here: never grid-t, grid-shift, home-shift or focus.
+                // and geometry here: never grid-t, all-shift, quick-y, widget-alpha or focus.
                 for k in min(6, root.tiles.length): TileRestShadow {
                     visible: moving && root.grid-settled && Elevation.still;
                     u: root.u;
@@ -346,8 +345,9 @@ export component MainWindow inherits Window {
                     tile-y: root.grid-row1-y + (floor(i / 6) - root.grid-scroll-row) * root.grid-row-pitch;
                 }
             }
-            ShadowRing {
-                visible: moving ? Elevation.live && root.grid-t < 1 : Elevation.still;
+            // Still copy only: the moving one draws it with the card, below.
+            if !moving: ShadowRing {
+                visible: Elevation.still;
                 source: @image-url("../assets/shadows/widget-rest.png");
                 mask-width: 318;
                 mask-height: 318;
@@ -357,23 +357,23 @@ export component MainWindow inherits Window {
                 body-height: 288;
                 inset: 9;
                 target-x: root.card-x - 30 * root.u;
-                target-y: root.card-y - 22 * root.u + (moving ? root.home-shift : 0px);
+                target-y: root.card-y - 22 * root.u;
                 target-width: 636 * root.u;
                 target-height: 636 * root.u;
             }
-            // Rest shadows of the home row tiles.
-            for k in min(6, root.tiles.length - root.rest-page-start): TileRestShadow {
-                visible: moving ? Elevation.live && root.grid-t < 1 : Elevation.still;
+            // Rest shadows of the Home row, still.
+            for k in min(6, root.tiles.length): TileRestShadow {
+                visible: !moving && Elevation.still;
                 u: root.u;
                 tile-x: root.row-x + k * root.tile-pitch;
-                tile-y: root.row-y + (moving ? root.home-shift : 0px);
+                tile-y: root.row-y;
             }
-            // Grid rest shadows while the grid moves, drawn per frame.
+            // Rest shadows of the travelling row, drawn per frame.
             for k in min(6, root.tiles.length): TileRestShadow {
                 visible: moving && Elevation.live && root.grid-t > 0 && !root.grid-settled;
                 u: root.u;
                 tile-x: root.row-x + k * root.tile-pitch;
-                tile-y: root.grid-quick-y + root.grid-shift;
+                tile-y: root.quick-y;
             }
             for i in root.tiles.length: TileRestShadow {
                 visible: moving && Elevation.live && root.grid-t > 0 && !root.grid-settled && root.tile-in-grid(i);
@@ -382,35 +382,54 @@ export component MainWindow inherits Window {
                 tile-y: root.tile-y(i);
             }
             for k in 2: EmptyWidgetSlot {
-                visible: !moving || root.grid-t < 1;
+                visible: !moving || root.widget-alpha > 0;
+                opacity: moving ? root.widget-alpha : 1;
                 x: root.card-x + (k + 1) * root.card-pitch;
-                y: root.card-y + (moving ? root.home-shift : 0px);
+                y: root.card-y;
                 width: root.card-width;
                 height: root.card-height;
                 u: root.u;
-            }
-            Text {
-                visible: !moving || root.grid-t < 1;
-                x: root.canvas-x + 64 * root.u;
-                y: root.canvas-y + 812 * root.u + (moving ? root.home-shift : 0px);
-                text: "Apps";
-                color: Theme.text;
-                font-size: 22 * root.u;
-                font-weight: 600;
             }
         }
     }
 
     // Populated MediaWidget (Slot 1 on Home; only widget slot that accepts focus).
-    MediaWidget {
-        visible: root.grid-t < 1;
-        x: root.card-x;
-        y: root.card-y + root.home-shift;
-        width: root.card-width;
-        height: root.card-height;
-        u: root.u;
-        focused: root.focus-zone == 1 || root.focus-zone == 2;
-        control: root.widget-control;
+    // The widget row's card and rest ring fade as one Skia layer (no ring showing
+    // through a translucent card); the clip keeps that layer to the card's area.
+    Rectangle {
+        x: root.card-x - 64 * root.u;
+        y: root.card-y - 64 * root.u;
+        width: root.card-width + 128 * root.u;
+        height: root.card-height + 128 * root.u;
+        clip: root.grid-t > 0;
+        visible: root.widget-alpha > 0;
+        Rectangle {
+            opacity: root.widget-alpha;
+            ShadowRing {
+                visible: Elevation.live && root.grid-t > 0;
+                source: @image-url("../assets/shadows/widget-rest.png");
+                mask-width: 318;
+                mask-height: 318;
+                body-x: 15;
+                body-y: 11;
+                body-width: 288;
+                body-height: 288;
+                inset: 9;
+                target-x: (64 - 30) * root.u;
+                target-y: (64 - 22) * root.u;
+                target-width: 636 * root.u;
+                target-height: 636 * root.u;
+            }
+            MediaWidget {
+                x: 64 * root.u;
+                y: 64 * root.u;
+                width: root.card-width;
+                height: root.card-height;
+                u: root.u;
+                focused: root.focus-zone == 1 || root.focus-zone == 2;
+                control: root.widget-control;
+            }
+        }
     }
 
     property <float> menu-focus-t: root.focus-zone == 0 ? 1 : 0;
@@ -460,39 +479,22 @@ export component MainWindow inherits Window {
         width: root.width;
         height: root.height;
 
-        // Home row
-        for k in min(6, root.tiles.length - root.page-start): AppTile {
-            property <int> app: root.page-start + k;
-            visible: root.grid-t < 1;
-            z: self.focus-t;
-            x: root.row-x + k * root.tile-pitch;
-            y: root.row-y + root.home-shift;
-            data: root.tiles[self.app];
-            u: root.u;
-            focused: root.focus-zone == 3 && root.focused-index == self.app;
-            hovered => { root.tile-hovered(self.app); }
-            clicked => { root.tile-clicked(self.app); }
-            scrolled(delta) => { root.tile-scrolled(delta); }
-            context-menu => { root.tile-context-menu(self.app); }
-        }
-
-        // Quick access: the first six apps
+        // Quick access: one row, on Home and in the grid; it travels between the two places.
         for k in min(6, root.tiles.length): AppTile {
-            visible: root.grid-t > 0;
             z: self.focus-t;
             x: root.row-x + k * root.tile-pitch;
-            y: root.grid-quick-y + root.grid-shift;
+            y: root.quick-y;
             data: root.tiles[k];
             u: root.u;
-            grid-shadow: true;
-            focused: root.focus-zone == 4 && root.focused-index == k;
-            hovered => { root.quick-hovered(k); }
+            grid-mix: root.quick-p;
+            focused: (root.focus-zone == 3 || root.focus-zone == 4) && root.focused-index == k;
+            hovered => { if root.grid-view { root.quick-hovered(k); } else { root.tile-hovered(k); } }
             clicked => {
-                root.quick-focused = true;
+                if root.grid-view { root.quick-focused = true; }
                 root.tile-clicked(k);
             }
             scrolled(delta) => { root.tile-scrolled(delta); }
-            context-menu => { root.quick-context-menu(k); }
+            context-menu => { if root.grid-view { root.quick-context-menu(k); } else { root.tile-context-menu(k); } }
         }
 
         // All apps
@@ -503,7 +505,7 @@ export component MainWindow inherits Window {
             y: root.tile-y(i);
             data: tile;
             u: root.u;
-            grid-shadow: true;
+            grid-mix: 1;
             focused: root.focus-zone == 5 && root.focused-index == i;
             hovered => { root.tile-hovered(i); }
             clicked => {
@@ -515,18 +517,19 @@ export component MainWindow inherits Window {
         }
     }
 
-    // Grid headings, above the tiles so that a focus shadow never darkens them.
-    if root.grid-t > 0: Text {
+    // Headings, above the tiles so that a focus shadow never darkens them.
+    out property <string> quick-label: "Quick access";
+    Text {
         x: root.canvas-x + 64 * root.u;
-        y: root.canvas-y + 132 * root.u + root.grid-shift;
-        text: "Quick access";
+        y: root.quick-label-y;
+        text: root.quick-label;
         color: Theme.text;
         font-size: 22 * root.u;
         font-weight: 600;
     }
     if root.grid-t > 0: Text {
         x: root.canvas-x + 64 * root.u;
-        y: root.canvas-y + 388 * root.u + root.grid-shift;
+        y: root.canvas-y + 388 * root.u + root.all-shift;
         text: "All apps";
         color: Theme.text;
         font-size: 22 * root.u;
@@ -535,17 +538,18 @@ export component MainWindow inherits Window {
 
     if root.tiles.length == 0: Text {
         x: root.row-x;
-        y: root.grid-view ? root.grid-quick-y + root.grid-shift : root.row-y;
+        y: root.quick-y;
         width: root.row-width;
         text: "No apps available";
         color: Theme.text-dim;
         font-size: 24 * root.u;
+        horizontal-alignment: center;
     }
 
     // Scroll-down affordance pill when more grid rows lie below.
     if root.has-more-below && Elevation.live: Image {
         x: root.canvas-x + (936 - 22) * root.u;
-        y: root.canvas-y + (1012 - 18) * root.u + root.grid-shift;
+        y: root.canvas-y + (1012 - 18) * root.u + root.all-shift;
         width: 92 * root.u;
         height: 70 * root.u;
         source: @image-url("../assets/shadows/scroll-pill.png");
@@ -553,7 +557,7 @@ export component MainWindow inherits Window {
     }
     if root.has-more-below: Rectangle {
         x: root.canvas-x + (1920 - 48) / 2 * root.u;
-        y: root.canvas-y + 1012 * root.u + root.grid-shift;
+        y: root.canvas-y + 1012 * root.u + root.all-shift;
         width: 48 * root.u;
         height: 24 * root.u;
         border-radius: 12 * root.u;

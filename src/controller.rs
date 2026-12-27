@@ -4,7 +4,8 @@ use crate::debug::DebugLog;
 use crate::dispatcher::{Command, Operation, Update};
 use crate::model::{Direction, Tile};
 use crate::navigation::{
-    grid_slot_focus, page_focus, FocusSection, GridMove, GridSlot, HomeSection, COLUMNS,
+    default_focus, grid_slot_focus, home_row_focus, DefaultFocus, FocusSection, GridMove, GridSlot,
+    HomeSection, COLUMNS,
 };
 use crate::{tile_view, MainWindow, TileView};
 use slint::{ComponentHandle, Model, SharedString};
@@ -22,6 +23,8 @@ const MODE_LAUNCHING: i32 = 1;
 pub const HOLD_MS: u64 = 500;
 /// Duration a toast message stays visible.
 pub const TOAST_MS: u64 = 4000;
+/// The media card is the only widget; it has no backend yet and is always populated.
+const HAS_WIDGET: bool = true;
 const MEDIA_ACTIONS: [&str; 3] = ["media_previous", "media_pause", "media_next"];
 
 thread_local! {
@@ -83,6 +86,8 @@ pub struct LauncherHandles {
     pub running: Rc<RefCell<HashSet<String>>>,
     pub available: Rc<Cell<bool>>,
     pub debug: Rc<DebugLog>,
+    /// No focus move since the default: a new app list applies the default again.
+    pub focus_is_default: Rc<Cell<bool>>,
 }
 
 impl LauncherHandles {
@@ -153,12 +158,55 @@ impl LauncherHandles {
     }
 
     pub fn restore_home_focus(&self, window: &MainWindow) {
-        let max_idx = self.tiles.borrow().len().saturating_sub(1);
-        let home_idx = self.home_apps_last_focus.get().min(max_idx);
+        let count = self.tiles.borrow().len();
+        if count == 0 && self.home_section.get() == HomeSection::Apps {
+            self.focus_default(window);
+            return;
+        }
+        let home_idx = self
+            .home_apps_last_focus
+            .get()
+            .min(count.min(COLUMNS).saturating_sub(1));
         self.state.set(home_idx);
         window.set_focused_index(home_idx as i32);
         window.set_widget_control(-1);
         window.set_widgets_focused(self.home_section.get() == HomeSection::Widgets);
+    }
+
+    /// Put focus on the default place. Home only: callers leave the grid first.
+    pub fn focus_default(&self, window: &MainWindow) {
+        self.focus_is_default.set(true);
+        self.home_apps_last_focus.set(0);
+        self.state.set(0);
+        window.set_focused_index(0);
+        window.set_widget_control(-1);
+        window.set_quick_focused(false);
+        match default_focus(self.tiles.borrow().len(), HAS_WIDGET) {
+            DefaultFocus::FirstApp => {
+                self.home_section.set(HomeSection::Apps);
+                window.set_hamburger_focused(false);
+                window.set_widgets_focused(false);
+            }
+            DefaultFocus::Widget => {
+                self.home_section.set(HomeSection::Widgets);
+                window.set_hamburger_focused(false);
+                window.set_widgets_focused(true);
+            }
+            DefaultFocus::MenuButton => self.focus_menu_button(window, FocusSection::HomeApps),
+        }
+    }
+
+    /// Leave the widget row for the remembered app; without apps nothing moves.
+    fn focus_app_row(&self, window: &MainWindow) {
+        let count = self.tiles.borrow().len();
+        if count == 0 {
+            return;
+        }
+        self.home_section.set(HomeSection::Apps);
+        let next = self.home_apps_last_focus.get().min(count.min(COLUMNS) - 1);
+        self.state.set(next);
+        window.set_focused_index(next as i32);
+        window.set_widgets_focused(false);
     }
 
     /// Focus a grid slot: the app index, the section and the scroll position.
@@ -190,6 +238,7 @@ impl LauncherHandles {
 
     /// A pointer put focus on a tile.
     fn focus_tile(&self, window: &MainWindow, index: usize, quick: bool) {
+        self.focus_is_default.set(false);
         window.set_hamburger_focused(false);
         window.set_widgets_focused(false);
         window.set_widget_control(-1);
@@ -229,12 +278,10 @@ impl LauncherHandles {
     pub fn enter_grid(&self, window: &MainWindow) {
         let was_grid = window.get_grid_view();
         let count = self.tiles.borrow().len();
+        self.focus_is_default.set(false);
         if !was_grid {
             // The home section is kept up to date by every move.
             self.home_apps_last_focus.set(self.state.get());
-            // Before grid_view, so the apps row keeps its page during the transition.
-            let anchor = self.home_apps_last_focus.get();
-            window.set_home_anchor(anchor.min(count.saturating_sub(1)) as i32);
         }
         window.set_hamburger_focused(false);
         window.set_widgets_focused(false);
@@ -242,6 +289,9 @@ impl LauncherHandles {
         // Focus before grid_view, so no other tile starts to grow in between.
         self.set_grid_slot(window, self.last_grid_slot());
         window.set_grid_view(true);
+        if count == 0 {
+            self.focus_menu_button(window, FocusSection::Grid);
+        }
         if !was_grid {
             self.debug
                 .log("LAUNCHER_VIEW", |fields| fields.push_str(" view=grid"));
@@ -251,19 +301,24 @@ impl LauncherHandles {
         }
     }
 
-    pub fn exit_grid_to_home(&self, window: &MainWindow) {
+    /// Set the grid off, if it is on, and say whether it was.
+    fn leave_grid(&self, window: &MainWindow) -> bool {
         let was_grid = window.get_grid_view();
         if was_grid {
             window.set_grid_view(false);
-        }
-        self.restore_home_focus(window);
-        if was_grid {
             self.debug
                 .log("LAUNCHER_VIEW", |fields| fields.push_str(" view=home"));
             self.debug.log("LAUNCHER_ANIM", |fields| {
                 fields.push_str(" intent=grid_close")
             });
         }
+        was_grid
+    }
+
+    /// Back from the grid: Home with its remembered focus.
+    pub fn exit_grid_to_home(&self, window: &MainWindow) {
+        self.leave_grid(window);
+        self.restore_home_focus(window);
     }
 
     pub fn apply(&self, window: &MainWindow, update: Update) {
@@ -290,13 +345,17 @@ impl LauncherHandles {
                         .map(tile_view)
                         .collect::<Vec<_>>(),
                 );
-                let max_idx = self.tiles.borrow().len().saturating_sub(1);
+                let count = self.tiles.borrow().len();
+                let max_idx = count.saturating_sub(1);
+                let quick = count.min(COLUMNS);
                 let next_home = home_id
                     .and_then(|id| self.tiles.borrow().iter().position(|tile| tile.id == id))
-                    .unwrap_or_else(|| self.home_apps_last_focus.get().min(max_idx));
+                    .filter(|&i| i < quick)
+                    .unwrap_or_else(|| {
+                        self.home_apps_last_focus.get().min(quick.saturating_sub(1))
+                    });
                 let found = grid_id
                     .and_then(|id| self.tiles.borrow().iter().position(|tile| tile.id == id));
-                let quick = self.tiles.borrow().len().min(COLUMNS);
                 let next_grid = match (grid_slot, found) {
                     (GridSlot::Quick(_), Some(i)) if i < quick => GridSlot::Quick(i),
                     (_, Some(i)) => GridSlot::All(i),
@@ -304,7 +363,6 @@ impl LauncherHandles {
                     (GridSlot::All(i), None) => GridSlot::All(i.min(max_idx)),
                 };
                 self.home_apps_last_focus.set(next_home);
-                window.set_home_anchor(next_home as i32);
                 self.grid_last_focus.set(next_grid);
                 self.cancel_hold(window);
                 window.set_mode(MODE_BROWSE);
@@ -314,14 +372,19 @@ impl LauncherHandles {
                 window.set_widget_control(-1);
                 if window.get_grid_view() {
                     self.set_grid_slot(window, next_grid);
-                    if self.tiles.borrow().is_empty() {
+                    if count == 0 {
                         self.focus_menu_button(window, FocusSection::Grid);
                     }
+                } else if self.focus_is_default.get()
+                    || (count == 0 && self.home_section.get() == HomeSection::Apps)
+                {
+                    self.focus_default(window);
+                    self.sync_grid_scroll(window, next_grid.app(), count);
                 } else {
                     self.state.set(next_home);
                     window.set_focused_index(next_home as i32);
                     window.set_widgets_focused(self.home_section.get() == HomeSection::Widgets);
-                    self.sync_grid_scroll(window, next_grid.app(), self.tiles.borrow().len());
+                    self.sync_grid_scroll(window, next_grid.app(), count);
                 }
                 self.log_drawer(window);
             }
@@ -397,6 +460,7 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
         running: Rc::new(RefCell::new(HashSet::new())),
         available: Rc::new(Cell::new(false)),
         debug: Rc::new(DebugLog::new()),
+        focus_is_default: Rc::new(Cell::new(true)),
     });
     window.set_tiles(handles.views.clone().into());
     window.set_clock_text(local_time_text().into());
@@ -439,6 +503,12 @@ fn wire_focus(window: &MainWindow, handles: &Rc<LauncherHandles>) {
         let count = h.tiles.borrow().len();
 
         if w.get_hamburger_focused() {
+            if direction == Direction::Down
+                && h.pre_hamburger.get() == FocusSection::Grid
+                && count == 0
+            {
+                return;
+            }
             if direction == Direction::Down {
                 w.set_hamburger_focused(false);
                 match h.pre_hamburger.get() {
@@ -493,13 +563,7 @@ fn wire_focus(window: &MainWindow, handles: &Rc<LauncherHandles>) {
                 Direction::Left | Direction::Right => {}
                 Direction::Up => h.focus_menu_button(&w, FocusSection::HomeWidgets),
                 Direction::Down => {
-                    if count > 0 {
-                        h.home_section.set(HomeSection::Apps);
-                        let next = h.home_apps_last_focus.get().min(count.saturating_sub(1));
-                        h.state.set(next);
-                        w.set_focused_index(next as i32);
-                        w.set_widgets_focused(false);
-                    }
+                    h.focus_app_row(&w);
                 }
             }
             return;
@@ -513,7 +577,7 @@ fn wire_focus(window: &MainWindow, handles: &Rc<LauncherHandles>) {
             // Home apps row Down is a no-op per T996; Grid opens via Menu -> Apps.
             Direction::Down => {}
             Direction::Left | Direction::Right => {
-                let next = page_focus(h.state.get(), count, direction);
+                let next = home_row_focus(h.state.get(), count, direction);
                 h.state.set(next);
                 h.home_apps_last_focus.set(next);
                 w.set_focused_index(next as i32);
@@ -532,6 +596,7 @@ fn wire_focus(window: &MainWindow, handles: &Rc<LauncherHandles>) {
         let before = before_after.focus_key(&w);
         move_focus(direction);
         if before_after.focus_key(&w) != before {
+            before_after.focus_is_default.set(false);
             before_after.log_focus(&w);
         }
     });
@@ -587,6 +652,7 @@ fn wire_actions(
                     }
                 }
                 Err(_) => {
+                    h.focus_is_default.set(false);
                     w.set_widget_control(1);
                     h.log_focus(&w);
                 }
@@ -708,7 +774,11 @@ fn wire_pointer_and_menus(
         let weak = window.as_weak();
         window.on_tile_scrolled(move |delta| {
             if let Some(w) = weak.upgrade() {
-                if w.get_side_menu_open() || w.get_menu_items().row_count() > 0 {
+                // The wheel scrolls the grid only.
+                if !w.get_grid_view()
+                    || w.get_side_menu_open()
+                    || w.get_menu_items().row_count() > 0
+                {
                     return;
                 }
                 h.cancel_hold(&w);
@@ -721,19 +791,10 @@ fn wire_pointer_and_menus(
                 };
                 let count = h.tiles.borrow().len();
                 w.set_widget_control(-1);
-                if w.get_grid_view() {
-                    // The wheel never leaves the tiles for the menu button.
-                    if let GridMove::Slot(slot) =
-                        grid_slot_focus(h.last_grid_slot(), count, direction)
-                    {
-                        h.set_grid_slot(&w, slot);
-                    }
-                } else {
-                    let next = page_focus(h.state.get(), count, direction);
-                    h.state.set(next);
-                    h.home_section.set(HomeSection::Apps);
-                    h.home_apps_last_focus.set(next);
-                    w.set_focused_index(next as i32);
+                // The wheel never leaves the tiles for the menu button.
+                if let GridMove::Slot(slot) = grid_slot_focus(h.last_grid_slot(), count, direction)
+                {
+                    h.set_grid_slot(&w, slot);
                 }
                 h.log_focus(&w);
             }
@@ -819,7 +880,16 @@ fn wire_pointer_and_menus(
                 } else if w.get_widget_control() >= 0 {
                     w.set_widget_control(-1);
                     h.log_focus(&w);
+                } else if !w.get_grid_view()
+                    && w.get_widgets_focused()
+                    && !h.tiles.borrow().is_empty()
+                {
+                    // Back on the widget card returns to the app row, as Down does.
+                    h.focus_app_row(&w);
+                    h.focus_is_default.set(false);
+                    h.log_focus(&w);
                 } else if w.get_grid_view() {
+                    w.set_hamburger_focused(false);
                     h.exit_grid_to_home(&w);
                     h.log_focus(&w);
                 }
@@ -836,16 +906,8 @@ fn wire_pointer_and_menus(
                 w.set_mode(MODE_BROWSE);
                 w.set_side_menu_open(false);
                 w.set_menu_items(menu_model(&[]));
-                let count = h.tiles.borrow().len();
-                // Home fallback chain: first app tile -> populated widget -> menu button.
-                if count > 0 {
-                    h.home_section.set(HomeSection::Apps);
-                    h.home_apps_last_focus.set(0);
-                } else {
-                    h.home_section.set(HomeSection::Widgets);
-                }
-                w.set_hamburger_focused(false);
-                h.exit_grid_to_home(&w);
+                h.leave_grid(&w);
+                h.focus_default(&w);
                 h.log_focus(&w);
                 h.log_drawer(&w);
             }
@@ -869,8 +931,8 @@ fn wire_pointer_and_menus(
                 w.set_side_menu_open(false);
                 match index {
                     0 => {
-                        w.set_hamburger_focused(false);
-                        h.exit_grid_to_home(&w);
+                        h.leave_grid(&w);
+                        h.focus_default(&w);
                         h.log_focus(&w);
                     }
                     1 => {

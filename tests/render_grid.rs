@@ -75,6 +75,5 @@ fn six_tiles_render_with_center_scale_focus_without_resize_animation() {
             "{w}x{h}: unfocused tile unexpectedly extended above row: {p_rest:?}"
         );
         assert_eq!(ui.get_columns(), 6);
-        assert_eq!(ui.get_page_start(), 0);
     }
 }

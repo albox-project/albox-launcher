@@ -3,7 +3,7 @@ use albox_launcher::controller::{self, format_date_text, LauncherHandles};
 use albox_launcher::debug::{self, DebugSink};
 use albox_launcher::dispatcher::{Command, Operation, Update};
 use albox_launcher::model::{catalog_tiles, TILE_PALETTE};
-use albox_launcher::{Elevation, FontProbe, MainWindow};
+use albox_launcher::{Elevation, FontProbe, MainWindow, Motion};
 use slint::platform::software_renderer::{
     MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType,
 };
@@ -156,8 +156,8 @@ struct App {
     logging: Rc<Cell<bool>>,
 }
 
-/// The product's start state: wired, snapshot applied, warm-up over.
-fn start(width: u32, height: u32, apps: usize) -> App {
+/// Wired and shown, before any app list.
+fn wired(width: u32, height: u32) -> App {
     slint::platform::set_platform(Box::new(TestPlatform)).unwrap();
     let ui = MainWindow::new().unwrap();
     let window = last_window();
@@ -171,14 +171,19 @@ fn start(width: u32, height: u32, apps: usize) -> App {
     }));
     window.set_size(slint::PhysicalSize::new(width, height));
     ui.show().unwrap();
-    let app = App {
+    App {
         window,
         ui,
         handles,
         commands,
         log,
         logging,
-    };
+    }
+}
+
+/// The product's start state: wired, snapshot applied, warm-up over.
+fn start(width: u32, height: u32, apps: usize) -> App {
+    let app = wired(width, height);
     app.snapshot(apps);
     render(&app.window);
     advance(1100);
@@ -375,9 +380,8 @@ fn albox_4k_six_column_layout_and_navigation() {
     );
     settle();
 
-    // 3. Home row: 6-column paging & Down is a no-op.
+    // 3. Home row: six apps & Down is a no-op.
     assert_eq!(ui.get_focused_index(), 0);
-    assert_eq!(ui.get_page_start(), 0);
     press(&window, Key::DownArrow);
     assert!(
         !ui.get_grid_view(),
@@ -387,8 +391,7 @@ fn albox_4k_six_column_layout_and_navigation() {
     for _ in 0..6 {
         press(&window, Key::RightArrow);
     }
-    assert_eq!(ui.get_focused_index(), 6);
-    assert_eq!(ui.get_page_start(), 6);
+    assert_eq!(ui.get_focused_index(), 5);
 
     // 4. Home Up -> MediaWidget (slot 0); empty slots 1 & 2 are skipped.
     press(&window, Key::UpArrow);
@@ -642,7 +645,7 @@ fn assert_no_inner_frame(app: &App, scene: &str, grow: f32) {
     // only the shadows drawn per frame are compared.
     let per_frame = app.render_without_shadows(false);
     let (left, side) = (ui.get_card_x() - grow, ui.get_card_width() + 2.0 * grow);
-    let top = ui.get_card_y() - grow + ui.get_home_shift();
+    let top = ui.get_card_y() - grow;
     let mut probes = 0;
     // Border (up to 4u) plus 2u, then across the unpainted part of the ring.
     for depth in [6.0, 10.0, 17.0, 21.0] {
@@ -682,10 +685,10 @@ fn media_card_has_no_inner_frame() {
     app.open_grid_by_keys();
     settle();
     app.render();
+    // Mid change the software renderer cannot show the group opacity.
     app.tap(Key::Home);
-    advance(190);
-    assert!(app.ui.get_home_shift() < -100.0);
-    assert_no_inner_frame(&app, "mid push", 0.0);
+    advance(400);
+    assert_no_inner_frame(&app, "after the change", 0.0);
 }
 
 #[test]
@@ -729,91 +732,10 @@ fn media_controls_follow_ok_left_right_back() {
     assert_eq!(app.ui.get_widget_control(), -1);
     assert!(app.ui.get_widgets_focused());
     app.tap(Key::Escape);
-    assert_eq!(app.ui.get_focus_zone(), 1);
-}
-
-#[test]
-fn home_to_grid_push_has_no_opacity() {
-    let app = start(1920, 1080, 20);
-    let ui = &app.ui;
-    let (card_x, card_y) = (ui.get_card_x(), ui.get_card_y());
-    let shadow = |time: &str| {
-        let y = card_y + 582.0 + ui.get_home_shift();
-        let x = card_x + 288.0;
-        let on = app.render().luma(x, y);
-        let off = app.render_without_shadows(true).luma(x, y);
-        println!(
-            "widget shadow {time}: off={off:.1} D={:.1} y={y:.0}",
-            off - on
-        );
-        assert!(off - on >= (0.12 * off).max(4.0), "{time}: {on} vs {off}");
-    };
-    shadow("home");
-
-    app.open_grid_by_keys();
-    let mut at = 0;
-    for time in [50, 120, 190, 330] {
-        advance(time - at);
-        at = time;
-        if time == 120 {
-            shadow("open 120");
-            continue;
-        }
-        let frame = app.render();
-        let drawer_edge = if ui.get_drawer_t() > 0.0 {
-            ui.get_drawer_x() + 480.0 + 66.0
-        } else {
-            0.0
-        };
-        let visible = |x: f32, y: f32| {
-            let status = x >= ui.get_status_x() && (44.0..100.0).contains(&y);
-            let button = (64.0..120.0).contains(&x) && (44.0..100.0).contains(&y);
-            (0.0..1920.0).contains(&x)
-                && (0.0..1080.0).contains(&y)
-                && x >= drawer_edge
-                && !status
-                && !button
-        };
-        let shift = ui.get_home_shift();
-        let mut probes = [0; 3];
-        let mut probe = |group: usize, x: f32, y: f32, app_index: usize| {
-            if visible(x, y) {
-                assert_eq!(
-                    frame.rgb(x, y),
-                    fill(app_index),
-                    "{time} ms, group {group}, app {app_index} at {x},{y}"
-                );
-                probes[group] += 1;
-            }
-        };
-        for k in 0..6usize {
-            let x = ui.get_row_x() + 304.0 * k as f32 + 136.0;
-            probe(0, x, ui.get_row_y() + shift + 27.0, k);
-            probe(1, x, ui.get_grid_quick_y() + shift + 1080.0 + 27.0, k);
-        }
-        for i in 0..18usize {
-            let x = ui.invoke_tile_x(i as i32) + 136.0;
-            probe(2, x, ui.invoke_tile_y(i as i32) + 27.0, i);
-        }
-        println!("{time} ms probes (home, quick, all): {probes:?}");
-        match time {
-            50 => assert!(probes[0] >= 5),
-            190 => assert!(probes[0] >= 5 && probes[1] >= 5 && probes[2] >= 5),
-            _ => assert!(probes[1] >= 5 && probes[2] >= 15),
-        }
-        if time == 190 {
-            shadow("open 190");
-        }
-    }
-    advance(70);
-    app.render();
-    app.tap(Key::Home);
-    advance(190);
-    shadow("close 190");
-    advance(140);
-    shadow("close 330");
-    advance(400);
-    shadow("home after");
+    assert_eq!(
+        (app.ui.get_focus_zone(), app.ui.get_focused_index()),
+        (3, 0)
+    );
 }
 
 #[test]
@@ -930,13 +852,11 @@ fn live_shadow_pixels_stay_under_the_cap() {
     let mut grid_open = vec![
         "drawer-edge",
         "drawer-row-focus",
-        "widget-rest",
-        "tile-grid-focus",
         "tile-home-focus",
-        "scroll-pill",
+        "tile-grid-focus",
     ];
-    // Rest rings: home 6, Quick access 6 and All apps rows 1 and 2.
-    grid_open.extend(["tile-rest"; 24]);
+    // Rest rings: the row 6 and All apps row 1.
+    grid_open.extend(["tile-rest"; 12]);
     measure("grid_open", &grid_open);
 
     rest();
@@ -1523,8 +1443,7 @@ fn grid_key_graph_scroll_and_section_memory() {
     app.key(Key::DownArrow);
     assert_eq!(at(), (false, 5));
     app.key(Key::RightArrow);
-    assert_eq!(at(), (false, 6));
-    app.key(Key::LeftArrow);
+    assert_eq!(at(), (false, 5));
     app.key(Key::LeftArrow);
     assert_eq!(at(), (false, 4));
     // Down into a shorter last row goes to its last app, and scrolls nothing
@@ -1533,9 +1452,9 @@ fn grid_key_graph_scroll_and_section_memory() {
     app.key(Key::DownArrow);
     assert_eq!((at(), ui.get_grid_scroll_row()), ((false, 16), 0));
     app.key(Key::RightArrow);
-    assert_eq!(at(), (false, 0));
-    app.key(Key::LeftArrow);
     assert_eq!(at(), (false, 16));
+    app.key(Key::LeftArrow);
+    assert_eq!(at(), (false, 15));
 
     // Four rows: the scroll follows focus and returns to 0.
     app.snapshot(20);
@@ -1623,7 +1542,6 @@ fn grid_key_graph_scroll_and_section_memory() {
 fn empty_catalogue_still_navigates() {
     let app = start(1920, 1080, 0);
     let ui = &app.ui;
-    app.key(Key::UpArrow);
     assert_eq!(ui.get_focus_zone(), 1);
     app.key(Key::UpArrow);
     assert_eq!(ui.get_focus_zone(), 0);
@@ -1637,7 +1555,14 @@ fn empty_catalogue_still_navigates() {
     app.open_grid_by_keys();
     settle();
     assert!(ui.get_grid_view());
-    app.key(Key::UpArrow);
+    assert_eq!(ui.get_focus_zone(), 0, "an empty grid has only the button");
+    app.key(Key::DownArrow);
+    assert_eq!(ui.get_focus_zone(), 0);
+    app.key(Key::Escape);
+    assert!(!ui.get_grid_view(), "Back is stuck in the empty grid");
+    assert_eq!(ui.get_focus_zone(), 1);
+    app.open_grid_by_keys();
+    settle();
     assert_eq!(ui.get_focus_zone(), 0);
     app.key(Key::Home);
     assert!(!ui.get_grid_view());
@@ -2200,31 +2125,28 @@ fn home_tiles_have_one_cached_rest_shadow_each() {
     settle();
 
     app.key(Key::UpArrow);
-    assert_eq!(ui.get_page_start(), 0);
     let frames = lit(&app);
     for k in 0..6 {
-        assert_cached_rest_shadow(&frames, x(k), ui.get_row_y(), &format!("page 0, tile {k}"));
+        assert_cached_rest_shadow(&frames, x(k), ui.get_row_y(), &format!("row, tile {k}"));
     }
 
     app.key(Key::DownArrow);
-    for _ in 0..20 {
-        if ui.get_focused_index() == 18 {
-            break;
-        }
+    for _ in 0..8 {
         app.key(Key::RightArrow);
     }
-    assert_eq!(ui.get_focused_index(), 18);
-    assert_eq!(ui.get_page_start(), 18);
+    assert_eq!(ui.get_focused_index(), 5);
+    app.snapshot(2);
+    settle();
+    assert_eq!(ui.get_focused_index(), 1);
     app.key(Key::UpArrow);
     assert!(ui.get_widgets_focused());
-    assert_eq!(ui.get_page_start(), 18);
     let frames = lit(&app);
     for k in 0..2 {
         assert_cached_rest_shadow(
             &frames,
             x(k),
             ui.get_row_y(),
-            &format!("last page, tile {k}"),
+            &format!("two apps, tile {k}"),
         );
     }
     for k in 2..6 {
@@ -2232,14 +2154,15 @@ fn home_tiles_have_one_cached_rest_shadow_each() {
             &frames,
             x(k),
             ui.get_row_y(),
-            &format!("last page, empty {k}"),
+            &format!("two apps, empty {k}"),
         );
     }
 
     app.open_grid_by_keys();
     advance(50);
     let frames = lit(&app);
-    let y = ui.get_row_y() + ui.get_home_shift();
+    let y = ui.get_quick_y();
+    assert_approx("row at 50 ms", y, ui.get_row_y());
     let mut checked = 0;
     for k in 2..6 {
         let points = under_tile(x(k), y);
@@ -2247,11 +2170,11 @@ fn home_tiles_have_one_cached_rest_shadow_each() {
             .iter()
             .all(|&(px, py)| px >= drawer_edge(ui) && px < 1920.0 && (0.0..1080.0).contains(&py))
         {
-            assert_no_rest_shadow(&frames, x(k), y, &format!("push, empty {k}"));
+            assert_no_rest_shadow(&frames, x(k), y, &format!("change, empty {k}"));
             checked += 1;
         }
     }
-    assert!(checked >= 3, "{checked} empty places checked");
+    assert_eq!(checked, 4, "empty places checked");
 }
 
 #[test]
@@ -2339,7 +2262,7 @@ fn assert_same_frame(a: &Frame, b: &Frame, time: u64) {
 
 /// One ring on every visible tile of the home row, Quick access and All apps,
 /// and how many tiles of each could be measured.
-fn pushed_rest_shadows(app: &App, lit: &Lit, time: &str) -> [usize; 3] {
+fn pushed_rest_shadows(app: &App, lit: &Lit, time: &str) -> [usize; 2] {
     let ui = &app.ui;
     let edge = drawer_edge(ui);
     let visible = |x: f32, y: f32| {
@@ -2350,7 +2273,7 @@ fn pushed_rest_shadows(app: &App, lit: &Lit, time: &str) -> [usize; 3] {
         let on_canvas = (0.0..1920.0).contains(&x) && (0.0..1080.0).contains(&y);
         on_canvas && x >= edge && !status && !button && !gap
     };
-    let mut counts = [0; 3];
+    let mut counts = [0; 2];
     let (mut low, mut high) = (1.0f32, 0.0f32);
     let mut probe = |group: usize, x: f32, y: f32, k: usize| {
         let what = format!("{time}, group {group}, tile {k}");
@@ -2360,16 +2283,14 @@ fn pushed_rest_shadows(app: &App, lit: &Lit, time: &str) -> [usize; 3] {
             high = high.max(a_on);
         }
     };
-    let shift = ui.get_home_shift();
     for k in 1..6 {
         let x = ui.get_row_x() + 304.0 * k as f32;
-        probe(0, x, ui.get_row_y() + shift, k);
-        probe(1, x, ui.get_grid_quick_y() + shift + 1080.0, k);
+        probe(0, x, ui.get_quick_y(), k);
     }
     for i in 0..18 {
-        probe(2, ui.invoke_tile_x(i as i32), ui.invoke_tile_y(i as i32), i);
+        probe(1, ui.invoke_tile_x(i as i32), ui.invoke_tile_y(i as i32), i);
     }
-    println!("{time} counts (home, quick, all): {counts:?} a_on {low:.3}..{high:.3}");
+    println!("{time} counts (row, all): {counts:?} a_on {low:.3}..{high:.3}");
     counts
 }
 
@@ -2382,19 +2303,15 @@ fn tile_rest_shadows_follow_the_push_once() {
     app.open_grid_by_keys();
     let mut at = 0;
     let mut last = None;
-    // 150..170: the grid's tiles come into view early in the push.
+    // All apps starts to rise at 152 ms and is below the canvas until later.
     for time in [1, 50, 150, 160, 170, 190, 330, 379, 380, 780] {
         advance(time - at);
         at = time;
         let frames = lit(&app);
-        let [home, quick, all] = pushed_rest_shadows(&app, &frames, &format!("open {time}"));
+        let [row, all] = pushed_rest_shadows(&app, &frames, &format!("open {time}"));
         match time {
-            1 | 50 => assert!(home >= 3),
-            190 => assert!(home >= 3 && quick >= 3),
-            330 => assert!(quick >= 4 && all >= 10),
-            150 | 160 => {}
-            170 => assert!(quick >= 3),
-            _ => assert!(quick >= 4 && all >= 15),
+            1 | 50 | 150 | 160 | 170 | 190 => assert!(row >= 3 && all == 0),
+            _ => assert!(row >= 4 && all >= 15),
         }
         // Live rings give way to cached ones without a visible step.
         match time {
@@ -2424,11 +2341,632 @@ fn tile_rest_shadows_follow_the_push_once() {
         advance(time - at);
         at = time;
         let frames = lit(&app);
-        let [home, quick, all] = pushed_rest_shadows(&app, &frames, &format!("close {time}"));
+        let [row, all] = pushed_rest_shadows(&app, &frames, &format!("close {time}"));
         match time {
-            0 | 1 => assert!(quick >= 4 && all >= 15),
-            190 => assert!(home >= 3 && quick >= 3),
-            _ => assert!(home >= 4),
+            0 | 1 => assert!(row >= 4 && all >= 15),
+            190 => assert!(row >= 3 && all == 0),
+            _ => assert!(row >= 4 && all == 0),
         }
     }
+}
+
+/// widget-alpha, quick-y, quick-label-y and all-shift at clock `t`, from the
+/// timing block, at u 1 with the canvas at the origin.
+fn motion(ui: &MainWindow, t: f32) -> (f32, f32, f32, f32) {
+    let motion = ui.global::<Motion<'_>>();
+    let phase = |a: f32, b: f32| {
+        let p = ((t - a) / (b - a)).clamp(0.0, 1.0);
+        p * p * (3.0 - 2.0 * p)
+    };
+    let quick = phase(motion.get_quick_start(), motion.get_quick_end());
+    (
+        1.0 - phase(0.0, motion.get_widget_fade_end()),
+        868.0 + (182.0 - 868.0) * quick,
+        812.0 + (132.0 - 812.0) * quick,
+        (1080.0 - 388.0) * (1.0 - phase(motion.get_all_start(), 1.0)),
+    )
+}
+
+fn assert_motion(ui: &MainWindow, t: f32, what: &str) {
+    let (alpha, quick_y, label_y, all_shift) = motion(ui, t);
+    let got = ui.get_widget_alpha();
+    assert!(
+        (got - alpha).abs() < 0.02,
+        "{what}: widget-alpha {got}, expected {alpha}"
+    );
+    for (name, got, expected) in [
+        ("quick-y", ui.get_quick_y(), quick_y),
+        ("quick-label-y", ui.get_quick_label_y(), label_y),
+        ("all-shift", ui.get_all_shift(), all_shift),
+    ] {
+        assert!(
+            (got - expected).abs() < 0.5,
+            "{what}: {name} {got}, expected {expected}"
+        );
+    }
+}
+
+/// Columns 64..300 with label ink in the 24 lines from `top`.
+fn label_ink(frame: &Frame, top: usize) -> Vec<usize> {
+    (64..300)
+        .filter(|&x| {
+            (top..top + 24).any(|y| frame.rgb(x as f32, y as f32).into_iter().min().unwrap() >= 225)
+        })
+        .collect()
+}
+
+fn ink_span(columns: &[usize]) -> usize {
+    columns.last().map_or(0, |last| last - columns[0])
+}
+
+#[test]
+fn motion_block_holds_the_proposal() {
+    let app = start(1920, 1080, 6);
+    let motion = app.ui.global::<Motion<'_>>();
+    assert_eq!(motion.get_grid_total(), 380);
+    assert_eq!(motion.get_widget_fade_end(), 0.4);
+    assert_eq!(motion.get_quick_start(), 0.2);
+    assert_eq!(motion.get_quick_end(), 0.8);
+    assert_eq!(motion.get_all_start(), 0.4);
+}
+
+#[test]
+fn home_shows_quick_access_over_its_six_apps() {
+    let app = start(1920, 1080, 20);
+    let ui = &app.ui;
+    assert_eq!(ui.get_quick_label(), "Quick access");
+    let columns = label_ink(&app.render(), 814);
+    assert!(columns[0] >= 63, "{columns:?}");
+    assert!(ink_span(&columns) >= 110, "{columns:?}");
+    for _ in 0..8 {
+        app.key(Key::RightArrow);
+    }
+    assert_eq!(ui.get_focused_index(), 5);
+    assert_eq!(
+        app.render().rgb(64.0 + 304.0 * 5.0 + 136.0, 868.0 + 27.0),
+        fill(5)
+    );
+    for _ in 0..8 {
+        app.key(Key::LeftArrow);
+    }
+    assert_eq!(ui.get_focused_index(), 0);
+}
+
+#[test]
+fn home_to_grid_moves_in_three_parts() {
+    let app = start(1920, 1080, 20);
+    let ui = &app.ui;
+    let home = app.render().luma(600.0, 500.0);
+    app.open_grid_by_keys();
+    let mut at = 0;
+    let (mut early, mut late) = (0.0, 0.0);
+    for ms in [0u64, 76, 152, 228, 304, 380] {
+        advance(ms - at);
+        at = ms;
+        assert_motion(ui, ms as f32 / 380.0, &format!("open {ms} ms"));
+        let frame = app.render();
+        match ms {
+            76 => early = frame.luma(600.0, 500.0),
+            152 => late = frame.luma(600.0, 500.0),
+            228 => {
+                for k in 1..6usize {
+                    let x = 64.0 + 304.0 * k as f32 + 136.0;
+                    assert_eq!(frame.rgb(x, ui.get_quick_y() + 27.0), fill(k), "row {k}");
+                    assert_ne!(frame.rgb(x, 895.0), fill(k), "row {k} left behind");
+                    assert_ne!(frame.rgb(x, 209.0), fill(k), "row {k} already there");
+                }
+                assert_eq!(frame.rgb(200.0, ui.invoke_tile_y(0) + 27.0), fill(0));
+            }
+            _ => {}
+        }
+    }
+    println!("widget luma: home {home:.1}, 76 ms {early:.1}, 152 ms {late:.1}");
+    assert!((home - late).abs() >= 10.0, "the probe point shows no card");
+    assert!(
+        (home.min(late) + 2.0..=home.max(late) - 2.0).contains(&early),
+        "no fade: {home} {early} {late}"
+    );
+}
+
+#[test]
+fn the_focused_tile_keeps_its_shadow_into_the_grid() {
+    let app = start(1920, 1080, 20);
+    let ui = &app.ui;
+    app.open_grid_by_keys();
+    settle();
+    for _ in 0..4 {
+        app.key(Key::RightArrow);
+    }
+    let grid = app.render();
+    app.key(Key::Escape);
+    assert_eq!((ui.get_focus_zone(), ui.get_focused_index()), (3, 0));
+    for _ in 0..4 {
+        app.key(Key::RightArrow);
+    }
+    tap(&app.window, Key::Menu);
+    advance(400);
+    press(&app.window, Key::DownArrow);
+    let home = app.render();
+    tap(&app.window, Key::Return);
+    advance(1);
+    let first = app.render();
+    for x in [1376.0, 1416.0, 1456.0] {
+        for y in 690..1080 {
+            let (a, b) = (first.rgb(x, y as f32), home.rgb(x, y as f32));
+            assert!(
+                a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 2),
+                "({x}, {y}) {a:?} was {b:?}"
+            );
+        }
+    }
+    let mut at = 1;
+    for ms in [1, 76, 152, 228, 304] {
+        advance(ms - at);
+        at = ms;
+        assert_eq!(
+            (ui.get_focus_zone(), ui.get_focused_index()),
+            (4, 4),
+            "{ms} ms"
+        );
+    }
+    advance(400 - at);
+    assert_same_frame(&grid, &app.render(), 400);
+}
+
+#[test]
+fn grid_to_home_runs_in_reverse() {
+    let app = start(1920, 1080, 20);
+    let ui = &app.ui;
+    app.key(Key::RightArrow);
+    app.key(Key::RightArrow);
+    let rest = app.render();
+    app.open_grid_by_keys();
+    settle();
+    app.tap(Key::Escape);
+    advance(1);
+    assert!(ui.get_has_more_below(), "the pill left at once");
+    advance(29);
+    let y = 1012.0 + ui.get_all_shift() + 12.0;
+    assert_ne!(app.render().rgb(940.0, y), rest.rgb(940.0, y), "no pill");
+    let mut at = 30;
+    for ms in [76u64, 152, 228, 304, 380] {
+        advance(ms - at);
+        at = ms;
+        assert_motion(ui, 1.0 - ms as f32 / 380.0, &format!("close {ms} ms"));
+        if ms == 152 {
+            let frame = app.render();
+            let columns = label_ink(&frame, 310);
+            assert!(ink_span(&columns) >= 110, "{columns:?}");
+            assert!(label_ink(&frame, 814).is_empty());
+        }
+    }
+    advance(400 - at);
+    assert_eq!((ui.get_focus_zone(), ui.get_focused_index()), (3, 2));
+    let frame = app.render();
+    assert_eq!(frame.rgb(964.0, 945.0), fill(2));
+    assert_ne!(frame.rgb(356.0, 945.0), fill(0));
+    assert_same_frame(&rest, &frame, 400);
+}
+
+/// Sample every 20 ms until the change ends: the row and All apps only go one
+/// way (`up` is towards the grid).
+fn run_on(app: &App, up: bool, what: &str) {
+    let ui = &app.ui;
+    let end = if up { 1.0 } else { 0.0 };
+    let (mut y, mut alpha, mut shift) =
+        (ui.get_quick_y(), ui.get_widget_alpha(), ui.get_all_shift());
+    for step in 1..=20 {
+        advance(20);
+        let now = (ui.get_quick_y(), ui.get_widget_alpha(), ui.get_all_shift());
+        if up {
+            assert!(
+                now.0 <= y + 0.01,
+                "{what} {step}: row went back, {y} {}",
+                now.0
+            );
+            assert!(now.2 <= shift + 0.01, "{what} {step}: All apps went back");
+            assert!(now.1.abs() < 0.001, "{what} {step}: widgets {}", now.1);
+        } else {
+            assert!(
+                now.0 >= y - 0.01,
+                "{what} {step}: row went back, {y} {}",
+                now.0
+            );
+            assert!(now.1 >= alpha - 0.001, "{what} {step}: widgets went back");
+            assert!(
+                (now.2 - 692.0).abs() <= 0.5,
+                "{what} {step}: All apps {}",
+                now.2
+            );
+        }
+        (y, alpha, shift) = now;
+    }
+    assert_eq!(ui.get_grid_t(), end, "{what}: not finished in 400 ms");
+}
+
+fn assert_home_at(app: &App, index: i32, what: &str) {
+    let ui = &app.ui;
+    assert!(!ui.get_grid_view(), "{what}");
+    assert_approx(what, ui.get_quick_y(), 868.0);
+    assert_approx(what, ui.get_widget_alpha(), 1.0);
+    assert_eq!(
+        (ui.get_focus_zone(), ui.get_focused_index()),
+        (3, index),
+        "{what}"
+    );
+}
+
+#[test]
+fn interrupted_change_ends_in_place() {
+    let app = start(1920, 1080, 20);
+    let ui = &app.ui;
+
+    app.open_grid_by_keys();
+    advance(114);
+    app.tap(Key::Escape);
+    run_on(&app, false, "Back while opening");
+    assert_home_at(&app, 0, "Back while opening");
+
+    app.key(Key::RightArrow);
+    app.key(Key::RightArrow);
+    app.open_grid_by_keys();
+    advance(114);
+    app.tap(Key::Home);
+    run_on(&app, false, "Home while opening");
+    assert_home_at(&app, 0, "Home while opening");
+
+    app.open_grid_by_keys();
+    settle();
+    app.tap(Key::Escape);
+    advance(114);
+    ui.invoke_side_menu_clicked(1);
+    run_on(&app, true, "Apps while closing");
+    assert!(ui.get_grid_view());
+    assert_eq!((ui.get_focus_zone(), ui.get_focused_index()), (4, 0));
+}
+
+#[test]
+fn default_focus_follows_the_app_list() {
+    let app = wired(1920, 1080);
+    let ui = &app.ui;
+    let at = || (ui.get_focus_zone(), ui.get_focused_index());
+    assert_eq!(ui.get_focus_zone(), 3);
+    assert_eq!(ui.get_tiles().row_count(), 0);
+    app.handles.apply(ui, Update::Unavailable);
+    assert_eq!(ui.get_focus_zone(), 3);
+    assert!(!ui.get_widgets_focused());
+    app.snapshot(5);
+    assert_eq!(at(), (3, 0));
+    app.snapshot(3);
+    assert_eq!(at(), (3, 0));
+    app.tap(Key::RightArrow);
+    assert_eq!(at(), (3, 1));
+    app.snapshot(7);
+    assert_eq!(at(), (3, 1));
+    app.snapshot(0);
+    assert_eq!(ui.get_focus_zone(), 1);
+    app.snapshot(4);
+    assert_eq!(at(), (3, 0));
+}
+
+fn assert_default_focus(app: &App, what: &str) {
+    let ui = &app.ui;
+    assert!(!ui.get_side_menu_open(), "{what}: side menu");
+    assert_eq!(app.menu_rows(), 0, "{what}: context menu");
+    assert_eq!(ui.get_widget_control(), -1, "{what}: media control");
+    assert_home_at(app, 0, what);
+}
+
+#[test]
+fn home_key_from_every_screen() {
+    let app = start(1920, 1080, 20);
+    let ui = &app.ui;
+    let home = |what: &str| {
+        app.tap(Key::Home);
+        advance(400);
+        assert_default_focus(&app, what);
+    };
+    let keys = |list: &[Key]| {
+        for &k in list {
+            app.key(k);
+        }
+    };
+    let grid = || {
+        app.open_grid_by_keys();
+        settle();
+    };
+    use Key::{DownArrow as Down, Menu, Return, RightArrow as Right, UpArrow as Up};
+
+    grid();
+    keys(&[Right, Right, Right]);
+    home("Quick access");
+
+    grid();
+    keys(&[Down, Down, Down, Down, Right]);
+    assert_eq!((ui.get_focused_index(), ui.get_grid_scroll_row()), (19, 1));
+    home("All apps, scrolled");
+    ui.invoke_side_menu_clicked(1);
+    settle();
+    assert_eq!(
+        (
+            ui.get_quick_focused(),
+            ui.get_focused_index(),
+            ui.get_grid_scroll_row()
+        ),
+        (false, 19, 1),
+        "grid memory"
+    );
+    home("All apps again");
+
+    keys(&[Right, Right, Menu]);
+    home("side menu on Home");
+
+    grid();
+    keys(&[Menu]);
+    home("side menu in the grid");
+
+    keys(&[Right, Right]);
+    ui.invoke_tile_context_menu(2);
+    assert_eq!(app.menu_rows(), 4);
+    home("context menu on Home");
+
+    grid();
+    ui.invoke_quick_context_menu(1);
+    assert_eq!(app.menu_rows(), 4);
+    home("context menu in the grid");
+
+    keys(&[Up, Return, Right]);
+    assert_eq!(ui.get_widget_control(), 2);
+    home("media controls");
+
+    keys(&[Up]);
+    home("media card");
+
+    keys(&[Up, Up]);
+    assert_eq!(ui.get_focus_zone(), 0);
+    home("menu button");
+
+    keys(&[Right, Right, Right, Right]);
+    home("Home itself");
+
+    app.open_grid_by_keys();
+    advance(114);
+    home("during the change");
+
+    grid();
+    keys(&[Menu]);
+    ui.invoke_side_menu_clicked(0);
+    advance(400);
+    assert_default_focus(&app, "menu Home from the grid");
+
+    keys(&[Right, Right, Right, Menu]);
+    ui.invoke_side_menu_clicked(0);
+    advance(400);
+    assert_default_focus(&app, "menu Home from Home");
+
+    app.snapshot(0);
+    app.key(Up);
+    assert_eq!(ui.get_focus_zone(), 0);
+    app.key(Key::Home);
+    assert_eq!(ui.get_focus_zone(), 1);
+}
+
+#[test]
+fn widget_back_returns_to_the_app_row() {
+    let app = start(1920, 1080, 20);
+    app.key(Key::RightArrow);
+    app.key(Key::RightArrow);
+    app.key(Key::UpArrow);
+    app.key(Key::Escape);
+    assert_eq!(
+        (app.ui.get_focus_zone(), app.ui.get_focused_index()),
+        (3, 2)
+    );
+}
+
+#[test]
+fn widget_back_without_apps_stays() {
+    let app = start(1920, 1080, 0);
+    assert_eq!(app.ui.get_focus_zone(), 1);
+    app.key(Key::Escape);
+    assert_eq!(app.ui.get_focus_zone(), 1);
+}
+
+#[test]
+fn empty_slots_fade_and_grid_parts_rise() {
+    let app = start(1920, 1080, 30);
+    let ui = &app.ui;
+    let col = |f: &Frame| {
+        (200..700)
+            .step_by(20)
+            .map(|y| f.luma(1000.0, y as f32))
+            .collect::<Vec<_>>()
+    };
+    let home = col(&app.render());
+    app.open_grid_by_keys();
+    advance(76);
+    let mid = col(&app.render());
+    advance(76);
+    let gone = col(&app.render());
+    let sum = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| (a - b).abs()).sum::<f32>();
+    let r = sum(&mid, &gone) / sum(&home, &gone);
+    assert!((r - 0.5).abs() < 0.2, "empty slots do not fade: {r}");
+    // All apps heading and pill at 228 ms
+    advance(76);
+    let f = app.render();
+    let ink = |f: &Frame, x: std::ops::Range<usize>, y: f32| {
+        (y as usize..y as usize + 30).any(|y| {
+            x.clone()
+                .any(|x| f.rgb(x as f32, y as f32).iter().all(|&c| c >= 225))
+        })
+    };
+    let top = 388.0 + ui.get_all_shift();
+    assert!(ink(&f, 64..150, top), "no All apps heading at {top}");
+    assert!(!ink(&f, 64..150, 388.0), "heading already at its place");
+    settle();
+    app.key(Key::Escape);
+    let rest = app.render();
+    app.open_grid_by_keys();
+    settle();
+    app.tap(Key::Escape);
+    advance(100);
+    let f = app.render();
+    // Between two tile columns, where the settled pill sat.
+    for x in 950..971 {
+        let (a, b) = (f.rgb(x as f32, 1024.0), rest.rgb(x as f32, 1024.0));
+        assert!(
+            a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 8),
+            "pill stayed: {a:?} {b:?}"
+        );
+    }
+}
+
+#[test]
+fn grid_quick_tile_has_the_grid_focus_shadow() {
+    let app = start(1920, 1080, 20);
+    let ui = &app.ui;
+    app.open_grid_by_keys();
+    settle();
+    // Rows the live focus shadow reaches, about the focused tile's own top.
+    let extent = |top: f32| {
+        let on = app.render();
+        let off = app.render_without_shadows(false);
+        let rows: Vec<i32> = (-60..220)
+            .filter(|&dy| on.rgb(200.0, top + dy as f32) != off.rgb(200.0, top + dy as f32))
+            .collect();
+        (rows.first().copied(), rows.last().copied())
+    };
+    let quick = extent(ui.get_grid_quick_y());
+    app.key(Key::DownArrow);
+    let all = extent(ui.invoke_tile_y(0));
+    let near = |a: Option<i32>, b: Option<i32>| (a.unwrap() - b.unwrap()).abs() <= 3;
+    assert!(
+        near(quick.0, all.0) && near(quick.1, all.1),
+        "the grid Quick access tile has another focus shadow"
+    );
+}
+
+#[test]
+fn wheel_is_a_no_op_on_home() {
+    let app = start(1920, 1080, 20);
+    let ui = &app.ui;
+    app.key(Key::RightArrow);
+    for delta in [120.0, -120.0] {
+        ui.invoke_tile_scrolled(delta);
+        assert_eq!(
+            (ui.get_focus_zone(), ui.get_focused_index()),
+            (3, 1),
+            "wheel moved Home focus"
+        );
+    }
+}
+
+#[test]
+fn home_focus_stays_on_the_row_after_a_reorder() {
+    let app = wired(1920, 1080);
+    let ui = &app.ui;
+    let tiles = |order: &[usize]| {
+        let all = sample_catalog(20);
+        Update::Snapshot {
+            tiles: order.iter().map(|&i| all[i].clone()).collect(),
+            running: HashSet::new(),
+        }
+    };
+    let order: Vec<usize> = (0..20).collect();
+    app.handles.apply(ui, tiles(&order));
+    app.tap(Key::RightArrow);
+    let mut moved = order.clone();
+    moved.swap(1, 10);
+    app.handles.apply(ui, tiles(&moved));
+    assert!(
+        ui.get_focused_index() < 6,
+        "focus off the row: {}",
+        ui.get_focused_index()
+    );
+}
+
+#[test]
+fn pointer_focus_and_widget_ok_leave_the_default() {
+    let app = start(1920, 1080, 20);
+    let ui = &app.ui;
+    hover(&app.window, 64.0 + 304.0 * 3.0 + 136.0, 945.0);
+    advance(400);
+    assert_eq!(ui.get_focused_index(), 3);
+    app.snapshot(20);
+    assert_eq!(
+        ui.get_focused_index(),
+        3,
+        "a list update stole pointer focus"
+    );
+    app.tap(Key::Home);
+    app.snapshot(0);
+    app.tap(Key::Return);
+    assert_eq!(ui.get_focus_zone(), 2);
+    app.snapshot(5);
+    assert_eq!(
+        ui.get_focus_zone(),
+        1,
+        "a list update left the widget after OK"
+    );
+}
+
+#[test]
+fn no_apps_message_is_centred() {
+    let app = start(1920, 1080, 0);
+    let empty = app.render();
+    // One app draws one tile at the left and no message.
+    app.snapshot(1);
+    settle();
+    let one = app.render();
+    let columns: Vec<usize> = (500..1856)
+        .filter(|&x| {
+            (868..900).any(|y| empty.rgb(x as f32, y as f32) != one.rgb(x as f32, y as f32))
+        })
+        .collect();
+    assert!(!columns.is_empty(), "no message right of the first tile");
+    let (first, last) = (columns[0], *columns.last().unwrap());
+    println!("message ink {first}..{last}");
+    assert!(
+        last - first > 100 && ((first + last) / 2).abs_diff(960) <= 6,
+        "message off centre: {first}..{last}"
+    );
+}
+
+#[test]
+fn widget_rest_shadow_fades_with_the_card() {
+    let app = start(1920, 1080, 20);
+    let ui = &app.ui;
+    // Just below the card, right of the closing side menu.
+    let (x, y) = (ui.get_card_x() + 500.0, ui.get_card_y() + 582.0);
+    let darkening = || app.render_without_shadows(true).luma(x, y) - app.render().luma(x, y);
+    app.open_grid_by_keys();
+    advance(1);
+    let full = darkening();
+    advance(75);
+    let half = darkening();
+    advance(76);
+    let gone = darkening();
+    assert!(full >= 4.0, "no shadow as the change starts: {full}");
+    assert!(
+        half >= 1.0 && half <= full - 1.0,
+        "the shadow does not fade: {full} {half}"
+    );
+    assert!(gone.abs() < 1.0, "the shadow stayed: {gone}");
+}
+
+#[test]
+fn all_apps_tile_keeps_its_focus_while_it_rises() {
+    let app = start(1920, 1080, 20);
+    let ui = &app.ui;
+    app.open_grid_by_keys();
+    settle();
+    app.key(Key::DownArrow);
+    app.key(Key::RightArrow);
+    app.key(Key::Escape);
+    app.open_grid_by_keys();
+    advance(228);
+    assert_eq!((ui.get_focus_zone(), ui.get_focused_index()), (5, 1));
+    // Left of the rest rect, inside the grown body.
+    let (x, y) = (ui.invoke_tile_x(1) - 18.0, ui.invoke_tile_y(1) + 27.0);
+    assert_eq!(app.render().rgb(x, y), fill(1), "no grown tile at {x},{y}");
 }

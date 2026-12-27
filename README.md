@@ -36,14 +36,18 @@ Host builds use femtovg and software, no Skia. Do not set
 The layout follows the 4K Penpot design at half scale on a 1920x1080 canvas.
 
 Home shows the menu button, the status pill, the media widget, two empty widget
-slots, the `Apps` heading and a row of six app tiles, paged six at a time. The
-grid (menu, then `Apps`) shows `Quick access` (the first six apps) above
-`All apps`, six columns and three visible rows.
+slots, and the `Quick access` heading over a row of the first six apps. The
+grid (menu, then `Apps`) shows that same row above `All apps`, six columns and
+three visible rows. Between the two the widgets fade out, the row and its
+heading move up and `All apps` slides in from below; Back runs it in reverse.
+The timings are in `Motion` in `ui/theme.slint`.
 
 Arrow keys or a D-pad move the focus and Enter/OK launches the focused app.
 Hold Enter/OK or right-click for the context menu (`Start`, `Activate`, `Stop`,
-`Status`), `M` or the Menu key opens the side menu, Home returns to the first
-app, and Escape/Backspace goes back.
+`Status`), `M` or the Menu key opens the side menu, and Escape/Backspace goes back.
+Left/Right stop at the ends of a row. The default focus is the first app, without
+apps the media widget, without a widget the menu button; the Home key and the
+menu's `Home` item return to Home with that focus.
 
 On the media widget, OK enters the playback buttons, Left/Right move between
 them and Back leaves. The buttons are placeholders, as are the Bluetooth, Wi-Fi

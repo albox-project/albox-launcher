@@ -20,23 +20,41 @@ pub enum HomeSection {
     Widgets,
 }
 
-/// Six visible tiles per Home page. Arrow keys cross page boundaries without
-/// changing the selected dispatcher ID; Up/Down keep the column where possible.
+/// Where focus lands after the first app list, the Home key and the side menu's Home item,
+/// and when the focused app vanishes: Quick access slot 0, else the first populated widget,
+/// else the menu button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DefaultFocus {
+    FirstApp,
+    Widget,
+    MenuButton,
+}
+
 #[must_use]
-pub fn page_focus(index: usize, count: usize, direction: Direction) -> usize {
-    if count == 0 {
-        return 0;
-    }
-    let index = index.min(count - 1);
-    match direction {
-        Direction::Left => index.saturating_sub(1),
-        Direction::Right => (index + 1).min(count - 1),
-        Direction::Up => index.saturating_sub(COLUMNS),
-        Direction::Down => (index + COLUMNS).min(count - 1),
+pub const fn default_focus(apps: usize, widget: bool) -> DefaultFocus {
+    if apps > 0 {
+        DefaultFocus::FirstApp
+    } else if widget {
+        DefaultFocus::Widget
+    } else {
+        DefaultFocus::MenuButton
     }
 }
 
-/// Scrollable 6xN grid. Left/Right wrap linearly across the catalog;
+/// The Home row holds the first six apps; Left/Right stop at its ends.
+#[must_use]
+pub fn home_row_focus(index: usize, count: usize, direction: Direction) -> usize {
+    if count == 0 {
+        return 0;
+    }
+    match direction {
+        Direction::Left => index.saturating_sub(1),
+        Direction::Right => (index + 1).min(count.min(COLUMNS) - 1),
+        Direction::Up | Direction::Down => index,
+    }
+}
+
+/// Scrollable 6xN grid. Left/Right stop at the row edges;
 /// Up/Down move vertically between rows, clamping at the edges; Down goes to
 /// the last app of a shorter row.
 #[must_use]
@@ -46,8 +64,17 @@ pub fn grid_focus(index: usize, count: usize, direction: Direction) -> usize {
     }
     let index = index.min(count - 1);
     match direction {
-        Direction::Left => (index + count - 1) % count,
-        Direction::Right => (index + 1) % count,
+        Direction::Left => match index % COLUMNS {
+            0 => index,
+            _ => index - 1,
+        },
+        Direction::Right => {
+            if index % COLUMNS == COLUMNS - 1 || index + 1 == count {
+                index
+            } else {
+                index + 1
+            }
+        }
         Direction::Up => {
             if index >= COLUMNS {
                 index - COLUMNS
@@ -147,20 +174,31 @@ mod tests {
     }
 
     #[test]
-    fn page_focus_clamps_across_six_column_pages() {
-        assert_eq!(page_focus(0, 0, Direction::Right), 0);
-        assert_eq!(page_focus(0, 8, Direction::Left), 0);
-        assert_eq!(page_focus(5, 8, Direction::Right), 6);
-        assert_eq!(page_focus(7, 8, Direction::Right), 7);
-        assert_eq!(page_focus(7, 8, Direction::Up), 1);
-        assert_eq!(page_focus(1, 8, Direction::Down), 7);
+    fn home_row_focus_stops_at_the_six_apps() {
+        assert_eq!(home_row_focus(5, 20, Direction::Right), 5);
+        assert_eq!(home_row_focus(0, 20, Direction::Left), 0);
+        assert_eq!(home_row_focus(2, 4, Direction::Right), 3);
+        assert_eq!(home_row_focus(3, 4, Direction::Right), 3);
+        assert_eq!(home_row_focus(0, 0, Direction::Right), 0);
+        assert_eq!(home_row_focus(4, 20, Direction::Up), 4);
     }
 
     #[test]
-    fn grid_focus_wraps_horizontally_and_clamps_vertically() {
+    fn default_focus_order() {
+        assert_eq!(default_focus(1, true), DefaultFocus::FirstApp);
+        assert_eq!(default_focus(0, true), DefaultFocus::Widget);
+        assert_eq!(default_focus(0, false), DefaultFocus::MenuButton);
+    }
+
+    #[test]
+    fn grid_focus_stops_at_row_edges_and_clamps_vertically() {
         assert_eq!(grid_focus(0, 0, Direction::Left), 0);
-        assert_eq!(grid_focus(0, 8, Direction::Left), 7);
-        assert_eq!(grid_focus(7, 8, Direction::Right), 0);
+        assert_eq!(grid_focus(0, 8, Direction::Left), 0);
+        assert_eq!(grid_focus(7, 8, Direction::Right), 7);
+        assert_eq!(grid_focus(5, 20, Direction::Right), 5);
+        assert_eq!(grid_focus(6, 20, Direction::Left), 6);
+        assert_eq!(grid_focus(7, 20, Direction::Right), 8);
+        assert_eq!(grid_focus(16, 17, Direction::Right), 16);
         assert_eq!(grid_focus(2, 8, Direction::Up), 2);
         assert_eq!(grid_focus(7, 8, Direction::Up), 1);
         assert_eq!(grid_focus(3, 8, Direction::Down), 7);
@@ -180,7 +218,7 @@ mod tests {
         assert_eq!(go(Quick(2), 20, Direction::Up), MenuButton);
         assert_eq!(go(All(3), 20, Direction::Up), Slot(Quick(3)));
         assert_eq!(go(All(9), 20, Direction::Up), Slot(All(3)));
-        assert_eq!(go(All(0), 20, Direction::Left), Slot(All(19)));
+        assert_eq!(go(All(0), 20, Direction::Left), Slot(All(0)));
     }
 
     #[test]
