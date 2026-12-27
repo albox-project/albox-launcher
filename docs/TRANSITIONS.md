@@ -16,6 +16,20 @@ Shared choreography for transitions between **`Home`**, **`Apps`**, and **`Widge
 
 ---
 
+## Home ↔ Apps Stagger (overrides the timing above)
+
+The **`All apps`** grid starts **a little after** **`Quick access`**, which feels smoother than moving them together. One **`480ms`** timeline drives Home → Apps, each part easing in and out inside its own window:
+
+| Part | Window |
+|---|---|
+| Widget row fades out | `0 – 192ms` |
+| **`Quick access`** slides up | `96 – 384ms` |
+| **`All apps`** slides up (starts `96ms` later) | `192 – 480ms` |
+
+Apps → Home is the exact reverse.
+
+---
+
 ## All 6 Screen Transitions
 
 | # | Transition | Outgoing Layers | Incoming / Shared Layers |
