@@ -118,13 +118,6 @@ impl GridSlot {
     }
 }
 
-/// Quick access: favourites first, then the other apps, each in catalogue order, at most six.
-#[must_use]
-pub fn quick_order(favorite: &[bool]) -> Vec<usize> {
-    let (fav, other): (Vec<usize>, Vec<usize>) = (0..favorite.len()).partition(|&i| favorite[i]);
-    fav.into_iter().chain(other).take(COLUMNS).collect()
-}
-
 /// Result of one arrow key in the grid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GridMove {
@@ -148,16 +141,19 @@ pub fn grid_slot_focus(
     }
     match slot {
         GridSlot::Quick(k) => {
-            let k = k.min(quick - 1);
+            let k = k.min(quick.saturating_sub(1));
             GridMove::Slot(match direction {
                 Direction::Left => GridSlot::Quick(k.saturating_sub(1)),
-                Direction::Right => GridSlot::Quick((k + 1).min(quick - 1)),
+                Direction::Right => GridSlot::Quick((k + 1).min(quick.saturating_sub(1))),
                 Direction::Up => return GridMove::MenuButton,
                 Direction::Down => GridSlot::All(k),
             })
         }
         GridSlot::All(i) => {
             let i = i.min(count - 1);
+            if direction == Direction::Up && i < COLUMNS && quick == 0 {
+                return GridMove::MenuButton;
+            }
             GridMove::Slot(if direction == Direction::Up && i < COLUMNS {
                 GridSlot::Quick(i.min(quick - 1))
             } else {
@@ -196,15 +192,13 @@ mod tests {
     }
 
     #[test]
-    fn quick_order_puts_favourites_first() {
-        assert_eq!(quick_order(&[]), Vec::<usize>::new());
-        assert_eq!(quick_order(&[false; 8]), [0, 1, 2, 3, 4, 5]);
-        let mut favorite = [false; 8];
-        (favorite[3], favorite[7]) = (true, true);
-        assert_eq!(quick_order(&favorite), [3, 7, 0, 1, 2, 4]);
-        assert_eq!(quick_order(&[true; 4]), [0, 1, 2, 3]);
+    fn a_grid_slot_names_its_app() {
         assert_eq!(GridSlot::Quick(1).app(&[3, 7, 0]), 7);
         assert_eq!(GridSlot::All(5).app(&[]), 5);
+        assert_eq!(
+            grid_slot_focus(GridSlot::All(1), 0, 8, Direction::Up),
+            GridMove::MenuButton
+        );
     }
 
     #[test]

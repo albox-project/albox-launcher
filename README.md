@@ -36,8 +36,8 @@ Host builds use femtovg and software, no Skia. Do not set
 The layout follows the 4K Penpot design at half scale on a 1920x1080 canvas.
 
 Home shows the menu button, the status pill, the media widget, two empty widget
-slots, and the `Quick access` heading over a row of six apps: favourites first, then
-the others. The
+slots, and the `Quick access` heading over a row of six apps (see
+[Quick access](#quick-access)). The
 grid (menu, then `Apps`) shows that same row above `All apps`, six columns and
 three visible rows. Between the two the widgets fade out, the row and its
 heading move up and `All apps` slides in from below; Back runs it in reverse.
@@ -48,9 +48,7 @@ Arrow keys or a D-pad move the focus and Enter/OK launches the focused app.
 In the grid, holding Enter/OK or a right-click opens the action menu of an app:
 `Start`, `Add to favorite` or `Remove from favorite`, and `Stop`. Home has no
 such menu. Cards show a green dot while their app runs and a star when it is a
-favourite. Favourites are kept in the registry key `launcher.apps.favorites`,
-declared in `data/launcher-preference.toml`; while the registry refuses it they
-last until the launcher exits.
+favourite.
 Left/Right stop at the ends of a row. The default focus is the first app, without
 apps the media widget, without a widget the menu button; the Home key and the
 menu's `Home` item return to Home with that focus.
@@ -64,6 +62,31 @@ The status pill shows, in order, the Bluetooth, Wi-Fi and Ethernet icons that
 are on, a divider, the date (`Sat 26 Dec`) and the time. Its right edge is
 fixed; it is 226u wide without icons and 246u + 42u per icon otherwise, and
 grows when the text needs more.
+
+## Quick access
+
+The row shows the apps of up to three sources, in the configured order, and then
+the other apps, six in all. The registry keys, declared in
+`data/launcher-preference.toml`:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `launcher.quick_access.show_favorites` | `true` | show the favourites |
+| `launcher.quick_access.show_recent` | `true` | show the apps launched last |
+| `launcher.quick_access.show_frequent` | `false` | show the apps launched most |
+| `launcher.quick_access.order` | `favorites,recent,frequent` | the order of the sources |
+| `launcher.apps.favorites` | empty | written by the launcher |
+| `launcher.apps.recent` | empty | written by the launcher |
+| `launcher.apps.frequent` | empty | written by the launcher, `id=count` |
+
+With all three flags false, favourites and recent are shown. An order that is not
+the three names once each, separated by commas, is read as the default. A launch
+is one picked in the launcher that the dispatcher accepted.
+
+The launcher subscribes to all seven keys and applies a change at once. A registry
+restart is not announced, so it subscribes again every 10 s (`REGISTRY_CHECK` in
+`src/dispatcher.rs`). A favourite or a launch the registry did not accept is kept
+and written after the next read, and lasts only while the launcher runs.
 
 ## Assets
 

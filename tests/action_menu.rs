@@ -1,7 +1,7 @@
 #![cfg(feature = "renderer-software")]
 //! The Apps screen action menu, the card badges and the favourites.
 use albox_launcher::controller::{self, LauncherHandles};
-use albox_launcher::dispatcher::{Command, Operation, Update};
+use albox_launcher::dispatcher::{Command, Operation, Prefs, Update};
 use albox_launcher::model::catalog_tiles;
 use albox_launcher::{Elevation, MainWindow};
 use slint::platform::software_renderer::{
@@ -120,10 +120,10 @@ impl App {
     fn favorites(&self, letters: &str) {
         self.handles.apply(
             &self.ui,
-            Update::Favorites {
-                ids: ids(letters),
-                saved: true,
-            },
+            Update::Prefs(Prefs {
+                favorites: ids(letters),
+                ..Prefs::default()
+            }),
         );
     }
 
@@ -726,8 +726,9 @@ fn a_state_change_leaves_the_menu_open() {
     app.hold();
     app.running("a");
     assert!(app.ui.get_menu_open(), "Running closed the menu");
-    app.favorites("b");
-    assert!(app.ui.get_menu_open(), "Favorites closed the menu");
+    // The owner keeps its Quick access slot.
+    app.favorites("a");
+    assert!(app.ui.get_menu_open(), "Prefs closed the menu");
 }
 
 #[test]

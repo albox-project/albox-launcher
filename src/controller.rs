@@ -1,12 +1,13 @@
 //! Launcher UI controller: wires `MainWindow` callbacks, focus state, and broker updates.
 
 use crate::debug::DebugLog;
-use crate::dispatcher::{Command, Operation, Update};
+use crate::dispatcher::{Command, Operation, Prefs, Update};
 use crate::model::{Direction, Tile};
 use crate::navigation::{
-    default_focus, grid_slot_focus, home_row_focus, quick_order, DefaultFocus, FocusSection,
-    GridMove, GridSlot, HomeSection, COLUMNS,
+    default_focus, grid_slot_focus, home_row_focus, DefaultFocus, FocusSection, GridMove, GridSlot,
+    HomeSection, COLUMNS,
 };
+use crate::quick_access;
 use crate::{tile_view, MainWindow, TileView};
 use slint::{ComponentHandle, Model, SharedString};
 use std::cell::{Cell, RefCell};
@@ -96,7 +97,13 @@ pub struct LauncherHandles {
     pub debug: Rc<DebugLog>,
     /// No focus move since the default: a new app list applies the default again.
     pub focus_is_default: Rc<Cell<bool>>,
-    pub favorites: Rc<RefCell<HashSet<String>>>,
+    /// The favourites, launch history and Quick access settings.
+    pub prefs: Rc<RefCell<Prefs>>,
+    /// The sources and apps of Quick access as last logged.
+    pub quick_log: Rc<RefCell<String>>,
+    /// `None` before the first favourite pick, then the save result last logged
+    /// for the latest pick.
+    pub save_log: Rc<Cell<Option<Option<bool>>>>,
     /// Catalogue indices of the Quick access apps; `quick_model` mirrors it for Slint.
     pub quick: Rc<RefCell<Vec<usize>>>,
     pub quick_model: Rc<slint::VecModel<i32>>,
@@ -189,16 +196,18 @@ impl LauncherHandles {
         window.set_focused_index(self.state.get() as i32);
     }
 
-    /// The badge flags of every tile and the Quick access order, both from
-    /// `running` and `favorites`.
+    fn is_favorite(&self, id: &str) -> bool {
+        self.prefs.borrow().favorites.iter().any(|seen| seen == id)
+    }
+
+    /// The badge flags of every tile and the Quick access order.
     fn refresh_flags(&self) {
-        let mut favorite = Vec::new();
-        for (i, tile) in self.tiles.borrow().iter().enumerate() {
+        let tiles = self.tiles.borrow();
+        for (i, tile) in tiles.iter().enumerate() {
             let flags = (
                 self.running.borrow().contains(&tile.id),
-                self.favorites.borrow().contains(&tile.id),
+                self.is_favorite(&tile.id),
             );
-            favorite.push(flags.1);
             if let Some(mut view) = self.views.row_data(i) {
                 if (view.running, view.favorite) != flags {
                     (view.running, view.favorite) = flags;
@@ -206,16 +215,40 @@ impl LauncherHandles {
                 }
             }
         }
-        let order = quick_order(&favorite);
+        let prefs = self.prefs.borrow();
+        let ids: Vec<&str> = tiles.iter().map(|tile| tile.id.as_str()).collect();
+        let favorites = prefs.favorites.iter().cloned().collect();
+        let order = quick_access::quick_order(
+            &ids,
+            &favorites,
+            &prefs.recent,
+            &prefs.frequent,
+            &prefs.config,
+        );
+        let line = format!(
+            " op=quick_access sources={} apps={}",
+            quick_access::sources(&prefs.config)
+                .into_iter()
+                .map(quick_access::Source::name)
+                .collect::<Vec<_>>()
+                .join(","),
+            order.iter().map(|&i| ids[i]).collect::<Vec<_>>().join(",")
+        );
         if *self.quick.borrow() != order {
             self.quick_model
                 .set_vec(order.iter().map(|&i| i as i32).collect::<Vec<_>>());
             *self.quick.borrow_mut() = order;
         }
+        if *self.quick_log.borrow() != line {
+            self.debug
+                .log("LAUNCHER_ACTION", |fields| fields.push_str(&line));
+            *self.quick_log.borrow_mut() = line;
+        }
     }
 
-    /// Replace the favourites; focus on a Quick access card follows its app.
-    fn set_favorites(&self, window: &MainWindow, favorites: HashSet<String>) {
+    /// Replace the preferences. Focus on a Quick access card follows its app; an
+    /// open menu closes when its Quick access card moves.
+    fn set_prefs(&self, window: &MainWindow, prefs: Prefs) {
         let slot = match window.get_focus_zone() {
             3 => Some(self.home_apps_last_focus.get()),
             4 => match self.grid_last_focus.get() {
@@ -226,12 +259,25 @@ impl LauncherHandles {
         };
         let before = self.quick.borrow().clone();
         let app = self.state.get();
-        *self.favorites.borrow_mut() = favorites;
+        *self.prefs.borrow_mut() = prefs;
         self.refresh_flags();
+        let menu_open = window.get_menu_items().row_count() > 0;
         if let Some(slot) = slot {
             if *self.quick.borrow() != before {
+                let owner_moved = self.quick.borrow().get(slot) != Some(&app);
+                if menu_open && owner_moved {
+                    window.set_menu_items(menu_model(&[]));
+                }
                 self.apply_quick_focus(window, app, slot);
+                // An OK still down must not reach another app.
+                if self.state.get() != app {
+                    self.cancel_hold(window);
+                }
             }
+        }
+        // A late reply may change what the middle item of an open menu does.
+        if window.get_menu_items().row_count() > 0 {
+            window.set_menu_items(menu_model(&self.menu_items_for(self.state.get())));
         }
     }
 
@@ -258,7 +304,7 @@ impl LauncherHandles {
             .tiles
             .borrow()
             .get(app)
-            .is_some_and(|tile| self.favorites.borrow().contains(&tile.id));
+            .is_some_and(|tile| self.is_favorite(&tile.id));
         let middle = if favorite {
             "Remove from favorite"
         } else {
@@ -396,10 +442,6 @@ impl LauncherHandles {
         let was_grid = window.get_grid_view();
         let count = self.tiles.borrow().len();
         self.focus_is_default.set(false);
-        if !was_grid {
-            // The home section is kept up to date by every move.
-            self.home_apps_last_focus.set(self.state.get());
-        }
         window.set_hamburger_focused(false);
         window.set_widgets_focused(false);
         window.set_widget_control(-1);
@@ -511,16 +553,18 @@ impl LauncherHandles {
                 *self.running.borrow_mut() = running;
                 self.refresh_flags();
             }
-            Update::Favorites { ids, saved } => {
-                self.set_favorites(window, ids.into_iter().collect());
-                // A late reply may change what the middle item of an open menu does.
-                if window.get_menu_items().row_count() > 0 {
-                    window.set_menu_items(menu_model(&self.menu_items_for(self.state.get())));
+            Update::Prefs(prefs) => {
+                let saved = prefs.favorite_save;
+                self.set_prefs(window, prefs);
+                // A pick's result, and then only when it changes.
+                let logged = self.save_log.get();
+                if let Some(saved) = saved.filter(|&s| logged.is_some_and(|l| l != Some(s))) {
+                    self.save_log.set(Some(Some(saved)));
+                    self.debug.log("LAUNCHER_ACTION", |fields| {
+                        fields.push_str(" op=favorite_save result=");
+                        fields.push_str(if saved { "ok" } else { "failed" });
+                    });
                 }
-                self.debug.log("LAUNCHER_ACTION", |fields| {
-                    fields.push_str(" op=favorite_save result=");
-                    fields.push_str(if saved { "ok" } else { "failed" });
-                });
             }
             Update::Unavailable => {
                 self.available.set(false);
@@ -593,7 +637,9 @@ pub fn wire_window(window: &MainWindow, sender: SyncSender<Command>) -> Rc<Launc
         available: Rc::new(Cell::new(false)),
         debug: Rc::new(DebugLog::new()),
         focus_is_default: Rc::new(Cell::new(true)),
-        favorites: Rc::new(RefCell::new(HashSet::new())),
+        prefs: Rc::new(RefCell::new(Prefs::default())),
+        quick_log: Rc::new(RefCell::new(String::new())),
+        save_log: Rc::new(Cell::new(None)),
         quick: Rc::new(RefCell::new(Vec::new())),
         quick_model: Rc::new(slint::VecModel::default()),
     });
@@ -997,15 +1043,17 @@ fn wire_pointer_and_menus(
                 return;
             };
             if index == 1 {
-                let mut favorites = h.favorites.borrow().clone();
-                let op = if favorites.remove(&tile.id) {
+                let mut prefs = h.prefs.borrow().clone();
+                let op = if h.is_favorite(&tile.id) {
+                    prefs.favorites.retain(|id| *id != tile.id);
                     Operation::RemoveFavorite
                 } else {
-                    favorites.insert(tile.id.clone());
+                    prefs.favorites.push(tile.id.clone());
                     Operation::AddFavorite
                 };
                 // Badges and Quick access change now, before the save is answered.
-                h.set_favorites(&w, favorites);
+                h.set_prefs(&w, prefs);
+                h.save_log.set(Some(None));
                 queue(&sender, &w, &h.toast_timer, &h.debug, op, &tile.id);
                 h.log_focus(&w);
                 return;

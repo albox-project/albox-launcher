@@ -1,7 +1,7 @@
 #![cfg(feature = "renderer-software")]
 use albox_launcher::{
     controller,
-    dispatcher::{Command, Update},
+    dispatcher::{Command, Prefs, Update},
     model::catalog_tiles,
     MainWindow,
 };
@@ -107,10 +107,10 @@ fn shots() {
     let ids = |l: &str| -> Vec<String> { l.chars().map(|c| format!("com.x.{c}")).collect() };
     h.apply(
         &ui,
-        Update::Favorites {
-            ids: ids("AB"),
-            saved: true,
-        },
+        Update::Prefs(Prefs {
+            favorites: ids("AB"),
+            ..Prefs::default()
+        }),
     );
     h.apply(&ui, Update::Running(ids("AC").into_iter().collect()));
     k(Key::Home);

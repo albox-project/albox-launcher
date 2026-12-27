@@ -12,6 +12,7 @@ pub mod debug;
 pub mod dispatcher;
 pub mod model;
 pub mod navigation;
+pub mod quick_access;
 
 pub fn tile_view(tile: &model::Tile) -> TileView {
     let digits = tile.color.trim_start_matches('#');

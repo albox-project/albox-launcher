@@ -3,7 +3,7 @@ use albox_ipc::{
     recv_message, send_message, Deadline, Kind, Message, MAX_REPLY_LEN, MAX_REQUEST_LEN,
 };
 use albox_launcher::controller;
-use albox_launcher::dispatcher::{self, Operation, Update};
+use albox_launcher::dispatcher::{self, Operation, Prefs, Update};
 use albox_launcher::MainWindow;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Key, Platform, WindowAdapter, WindowEvent};
@@ -16,7 +16,7 @@ impl Platform for TestPlatform {
         Ok(self.0.clone())
     }
 }
-use serde_json::json;
+use serde_json::{json, Value};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
@@ -32,14 +32,7 @@ fn receive(sock: &UnixStream) -> Message {
 }
 fn reply(sock: &UnixStream, request: &Message, payload: serde_json::Value) {
     let mut message = Message::new(Kind::Reply, request.id, &request.op, payload);
-    message.from = Some(
-        match request.op.as_str() {
-            "hello" => "com.albox.ipc-broker",
-            "get" | "set" => "com.albox.system.registry",
-            _ => "com.albox.system.dispatcher",
-        }
-        .into(),
-    );
+    message.from.clone_from(&request.to);
     send_message(
         sock,
         message,
@@ -69,20 +62,78 @@ fn refuse(sock: &UnixStream, request: &Message, from: &str, code: &str) {
     )
     .unwrap();
 }
-/// The favourites read of a new connection.
+const PREF_KEYS: [&str; 7] = [
+    "launcher.quick_access.show_favorites",
+    "launcher.quick_access.show_recent",
+    "launcher.quick_access.show_frequent",
+    "launcher.quick_access.order",
+    "launcher.apps.favorites",
+    "launcher.apps.recent",
+    "launcher.apps.frequent",
+];
+/// The next request: the registry subscription with all seven keys.
+fn subscription(sock: &UnixStream) -> Message {
+    let request = receive(sock);
+    assert_eq!(request.op, "subscribe");
+    assert_eq!(request.to.as_deref(), Some("com.albox.system.registry"));
+    assert_eq!(request.payload, json!({ "keys": PREF_KEYS }));
+    request
+}
+/// The subscribe reply: every key with its default at `revision` 1, or the
+/// value and revision of `changes` (by key without `launcher.`).
+fn snapshot_of(sock: &UnixStream, request: &Message, epoch: u64, changes: &[(&str, Value, i64)]) {
+    let rows: Vec<Value> = PREF_KEYS
+        .iter()
+        .zip([
+            json!(true),
+            json!(true),
+            json!(false),
+            json!("favorites,recent,frequent"),
+            json!(""),
+            json!(""),
+            json!(""),
+        ])
+        .map(|(key, default)| {
+            let (value, revision) = changes
+                .iter()
+                .find(|(name, ..)| *key == format!("launcher.{name}"))
+                .map_or((default, 1), |(_, value, revision)| {
+                    (value.clone(), *revision)
+                });
+            json!({"key":key,"value":value,"revision":revision})
+        })
+        .collect();
+    reply(
+        sock,
+        request,
+        json!({"snapshot":rows,"epoch":epoch,"seq":10,"gap":false}),
+    );
+}
+fn registry(sock: &UnixStream, epoch: u64, changes: &[(&str, Value, i64)]) {
+    let request = subscription(sock);
+    snapshot_of(sock, &request, epoch, changes);
+}
+/// The registry read of a new connection: the stored favourites, without
+/// revisions so that every reply counts.
 fn favorites_get(sock: &UnixStream, value: Option<&str>) {
-    let get = receive(sock);
-    assert_eq!(get.op, "get");
-    assert_eq!(get.to.as_deref(), Some("com.albox.system.registry"));
-    assert_eq!(get.payload, json!({"key":"launcher.apps.favorites"}));
+    let request = subscription(sock);
+    let row = |value| json!({"key":"launcher.apps.favorites","value":value});
     match value {
-        Some(value) => reply(sock, &get, json!({ "value": value })),
-        None => refuse(sock, &get, "com.albox.system.registry", "unknown_key"),
+        Some(value) => reply(sock, &request, json!({"epoch":3,"snapshot":[row(value)]})),
+        None => refuse(sock, &request, "com.albox.system.registry", "unknown_key"),
     }
 }
 fn handshake(sock: &UnixStream, seq: u64) {
     hello(sock);
-    favorites_get(sock, Some("com.albox.app.first"));
+    // All three lists are read; no revisions, so every reply counts.
+    let request = subscription(sock);
+    let row = |key: &str, value: &str| json!({"key":format!("launcher.apps.{key}"),"value":value});
+    let rows = [
+        row("favorites", "com.albox.app.first"),
+        row("recent", ""),
+        row("frequent", ""),
+    ];
+    reply(sock, &request, json!({"epoch":3,"snapshot":rows}));
     catalog(sock, seq);
 }
 fn hello(sock: &UnixStream) {
@@ -125,6 +176,15 @@ fn fake_broker_controls_failure_reconnect_and_gap() {
             assert_eq!(request.payload, json!({"id":"com.albox.app.second"}));
             if ok {
                 reply(&sock, &request, json!({"id":"com.albox.app.second"}));
+                // The launch is in the history.
+                for (key, value) in [
+                    ("launcher.apps.recent", "com.albox.app.second"),
+                    ("launcher.apps.frequent", "com.albox.app.second=1"),
+                ] {
+                    let set = receive(&sock);
+                    assert_eq!(set.payload, json!({"key":key,"value":value}));
+                    reply(&sock, &set, json!({}));
+                }
             } else {
                 refuse(&sock, &request, "com.albox.system.dispatcher", "refused");
             }
@@ -222,13 +282,7 @@ fn fake_broker_controls_failure_reconnect_and_gap() {
     let commands = dispatcher::spawn(socket, move |u| {
         tx.send(u).unwrap();
     });
-    let Update::Favorites { ids, saved } = next(&rx) else {
-        panic!("the favourites come before the first snapshot")
-    };
-    assert_eq!(
-        (ids, saved),
-        (vec!["com.albox.app.first".to_string()], true)
-    );
+    assert_eq!(favorites(&rx), ("com.albox.app.first".into(), true));
     let Update::Snapshot { tiles, running } = next(&rx) else {
         panic!("missing catalog")
     };
@@ -284,6 +338,10 @@ fn fake_broker_controls_failure_reconnect_and_gap() {
         );
     };
     control(Operation::Launch, true);
+    let history = next_prefs(&rx);
+    assert_eq!(history.recent, ["com.albox.app.second"]);
+    assert_eq!(history.frequent, [("com.albox.app.second".to_string(), 1)]);
+    handles.apply(&ui, Update::Prefs(history));
     handles.apply(
         &ui,
         Update::Running([tiles[1].id.clone()].into_iter().collect()),
@@ -294,12 +352,9 @@ fn fake_broker_controls_failure_reconnect_and_gap() {
     control(Operation::Stop, false);
     ui.invoke_tile_context_menu(1);
     ui.invoke_menu_clicked(1);
-    let Update::Favorites { ids, saved } = next(&rx) else {
-        panic!("missing saved favourites")
-    };
     assert_eq!(
-        (ids.join(","), saved),
-        ("com.albox.app.first,com.albox.app.second".to_string(), true)
+        favorites(&rx),
+        ("com.albox.app.first,com.albox.app.second".into(), true)
     );
     println!("SECOND_APP_TILE PASS");
     let Update::Running(running) = next(&rx) else {
@@ -315,7 +370,7 @@ fn fake_broker_controls_failure_reconnect_and_gap() {
         ["org.example.vendor"]
     );
     assert!(matches!(next(&rx), Update::Unavailable));
-    assert!(matches!(next(&rx), Update::Favorites { saved: true, .. }));
+    assert_eq!(favorites(&rx), ("com.albox.app.first".into(), true));
     assert!(matches!(next(&rx), Update::Snapshot { .. }));
     server.join().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
@@ -340,10 +395,6 @@ fn favorites_survive_a_restart_and_a_missing_registry_and_stop_may_take_long() {
         op,
         id: "com.albox.app.second".into(),
     };
-    let favorites = |rx: &Receiver<Update>| match next(rx) {
-        Update::Favorites { ids, saved } => (ids.join(","), saved),
-        other => panic!("no favourites: {other:?}"),
-    };
     let answer = |sock: &UnixStream, op: &str| {
         let request = receive(sock);
         assert_eq!(request.op, op);
@@ -358,12 +409,15 @@ fn favorites_survive_a_restart_and_a_missing_registry_and_stop_may_take_long() {
         // Still no key: read again, and nothing is saved.
         favorites_get(sock, None);
         answer(sock, "launch");
+        // A launch changes the history, which needs a read too.
+        favorites_get(sock, None);
         // Longer than every other request waits.
         let stop = receive(sock);
         assert_eq!(stop.op, "stop");
         std::thread::sleep(Duration::from_millis(1000));
         reply(sock, &stop, json!({"id":"com.albox.app.second"}));
         answer(sock, "launch");
+        favorites_get(sock, None);
     });
     assert_eq!(favorites(&rx), (String::new(), false));
     assert!(matches!(next(&rx), Update::Snapshot { .. }));
@@ -371,7 +425,12 @@ fn favorites_survive_a_restart_and_a_missing_registry_and_stop_may_take_long() {
     assert_eq!(favorites(&rx), ("com.albox.app.second".into(), false));
     for op in [Operation::Launch, Operation::Stop, Operation::Launch] {
         commands.send(command(op)).unwrap();
-        let result = next(&rx);
+        let result = loop {
+            match next(&rx) {
+                Update::Prefs(_) => {}
+                other => break other,
+            }
+        };
         assert!(
             matches!(result, Update::Result { ok: true, op: got, .. } if got == op),
             "{result:?}"
@@ -433,16 +492,36 @@ fn pick(commands: &mpsc::SyncSender<dispatcher::Command>, op: Operation, id: &st
         .send(dispatcher::Command { op, id: id.into() })
         .unwrap();
 }
-/// The next favourites update, snapshots and the like skipped.
-fn next_favorites(rx: &Receiver<Update>) -> (String, bool) {
+/// The next preferences, snapshots and the like skipped.
+fn next_prefs(rx: &Receiver<Update>) -> Prefs {
     // A lost server makes the launcher report `Unavailable` for ever.
     let end = Instant::now() + Duration::from_secs(8);
     while Instant::now() < end {
-        if let Update::Favorites { ids, saved } = next(rx) {
-            return (ids.join(","), saved);
+        if let Update::Prefs(prefs) = next(rx) {
+            return prefs;
         }
     }
-    panic!("no favourites update");
+    panic!("no preferences update");
+}
+/// The next favourites read or save.
+fn next_favorites(rx: &Receiver<Update>) -> (String, bool) {
+    loop {
+        let prefs = next_prefs(rx);
+        if let Some(saved) = prefs.favorite_save {
+            return (prefs.favorites.join(","), saved);
+        }
+    }
+}
+/// As `next_favorites`, and it must be the very next update.
+fn favorites(rx: &Receiver<Update>) -> (String, bool) {
+    match next(rx) {
+        Update::Prefs(Prefs {
+            favorites,
+            favorite_save: Some(saved),
+            ..
+        }) => (favorites.join(","), saved),
+        other => panic!("no favourites: {other:?}"),
+    }
 }
 fn stored(sock: &UnixStream, value: &str) {
     let set = receive(sock);
@@ -451,9 +530,8 @@ fn stored(sock: &UnixStream, value: &str) {
     reply(sock, &set, json!({}));
 }
 fn not_up(sock: &UnixStream) {
-    let get = receive(sock);
-    assert_eq!(get.op, "get");
-    refuse(sock, &get, "com.albox.ipc-broker", "target_unavailable");
+    let request = subscription(sock);
+    refuse(sock, &request, "com.albox.ipc-broker", "target_unavailable");
 }
 
 const FIRST: &str = "com.albox.app.first";
@@ -495,19 +573,21 @@ fn an_unsaved_pick_is_saved_over_the_stored_list() {
         not_up(&sock);
         // Nothing is saved without a read: the launch is the next request.
         let request = receive(&sock);
-        assert_eq!(request.op, "launch");
+        assert_eq!(request.op, "activate");
         reply(&sock, &request, json!({ "id": SECOND }));
         drop(sock);
         let (sock, _) = listener.accept().unwrap();
         hello(&sock);
         favorites_get(&sock, Some(FIRST));
-        stored(&sock, BOTH);
         catalog(&sock, 0);
+        stored(&sock, BOTH);
     });
     assert_eq!(next_favorites(&rx), (String::new(), false));
     pick(&commands, Operation::AddFavorite, SECOND);
     assert_eq!(next_favorites(&rx), (SECOND.into(), false));
-    pick(&commands, Operation::Launch, SECOND);
+    pick(&commands, Operation::Activate, SECOND);
+    // Read at the reconnect, saved once the app list is in.
+    assert_eq!(next_favorites(&rx), (BOTH.into(), false));
     assert_eq!(next_favorites(&rx), (BOTH.into(), true));
     server.join().unwrap();
 }
@@ -528,8 +608,9 @@ fn picks_at_a_reconnect_are_not_lost() {
         let (sock, _) = listener.accept().unwrap();
         hello(&sock);
         favorites_get(&sock, Some(FIRST));
-        stored(&sock, BOTH);
+        // The app list first: a write that drops the connection keeps nothing away.
         catalog(&sock, 0);
+        stored(&sock, BOTH);
         stored(&sock, &expected);
     });
     assert_eq!(next_favorites(&rx), (FIRST.into(), true));
@@ -537,6 +618,7 @@ fn picks_at_a_reconnect_are_not_lost() {
     assert_eq!(next_favorites(&rx), (BOTH.into(), false));
     pick(&commands, Operation::AddFavorite, third);
     go.send(()).unwrap();
+    assert_eq!(next_favorites(&rx), (BOTH.into(), false));
     assert_eq!(next_favorites(&rx), (BOTH.into(), true));
     assert_eq!(next_favorites(&rx), (all, true));
     server.join().unwrap();
@@ -576,12 +658,420 @@ fn the_stored_list_is_validated_and_capped() {
         catalog(&sock, 0);
         // No `set`: the launch is the next request.
         let request = receive(&sock);
-        assert_eq!(request.op, "launch");
+        assert_eq!(request.op, "activate");
         reply(&sock, &request, json!({ "id": SECOND }));
     });
     assert_eq!(next_favorites(&rx), (long.join(","), true));
     pick(&commands, Operation::AddFavorite, SECOND);
     assert!(!next_favorites(&rx).1);
+    pick(&commands, Operation::Activate, SECOND);
+    server.join().unwrap();
+}
+
+/// `launcher` with another registry check interval.
+fn checked(
+    name: &str,
+    check: Duration,
+    server: impl FnOnce(&UnixStream) + Send + 'static,
+) -> (
+    mpsc::SyncSender<dispatcher::Command>,
+    Receiver<Update>,
+    std::thread::JoinHandle<()>,
+) {
+    let dir = std::env::temp_dir().join(format!("albox-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let socket = dir.join("broker.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let server = std::thread::spawn(move || {
+        let (sock, _) = listener.accept().unwrap();
+        hello(&sock);
+        server(&sock);
+        std::fs::remove_dir_all(dir).unwrap();
+    });
+    let (tx, rx) = mpsc::channel();
+    let commands = dispatcher::spawn_with_check(socket, check, move |u| {
+        let _ = tx.send(u);
+    });
+    (commands, rx, server)
+}
+const NEVER: Duration = Duration::from_secs(600);
+fn changed(sock: &UnixStream, epoch: u64, name: &str, value: Value, revision: i64) {
+    let mut event = Message::new(
+        Kind::Event,
+        0,
+        "changed",
+        json!({"epoch":epoch,"seq":11,
+            "data":{"key":format!("launcher.{name}"),"value":value,"revision":revision}}),
+    );
+    event.from = Some("com.albox.system.registry".into());
+    send_message(
+        sock,
+        event,
+        MAX_REPLY_LEN,
+        None,
+        Deadline::after(Duration::from_secs(2)),
+    )
+    .unwrap();
+}
+fn accept(sock: &UnixStream, name: &str, value: &str, revision: i64) {
+    let set = receive(sock);
+    assert_eq!(set.op, "set");
+    assert_eq!(
+        set.payload,
+        json!({"key":format!("launcher.{name}"),"value":value})
+    );
+    reply(sock, &set, json!({ "revision": revision }));
+}
+fn deny(sock: &UnixStream, name: &str) {
+    let set = receive(sock);
+    assert_eq!(set.op, "set");
+    assert_eq!(set.payload["key"], json!(format!("launcher.{name}")));
+    refuse(sock, &set, "com.albox.ipc-broker", "target_unavailable");
+}
+fn control(sock: &UnixStream, op: &str, id: &str) {
+    let request = receive(sock);
+    assert_eq!(request.op, op);
+    reply(sock, &request, json!({ "id": id }));
+}
+
+#[test]
+fn a_changed_setting_arrives_live_and_an_own_write_does_not() {
+    let third = "com.albox.app.third";
+    let all = format!("{BOTH},{third}");
+    let expected = all.clone();
+    let (commands, rx, server) = checked("live", NEVER, move |sock| {
+        registry(sock, 3, &[("apps.favorites", json!(FIRST), 1)]);
+        catalog(sock, 0);
+        changed(sock, 3, "quick_access.show_frequent", json!(true), 2);
+        changed(sock, 3, "quick_access.show_frequent", json!(true), 2);
+        changed(sock, 3, "quick_access.order", json!("garbage"), 2);
+        changed(sock, 3, "quick_access.show_favorites", json!(false), 2);
+        changed(sock, 3, "quick_access.show_recent", json!(false), 2);
+        changed(sock, 3, "quick_access.show_frequent", json!(false), 3);
+        accept(sock, "apps.favorites", BOTH, 5);
+        accept(sock, "apps.favorites", &expected, 6);
+        // The echoes of both writes, the older one first.
+        changed(sock, 3, "apps.favorites", json!(BOTH), 5);
+        changed(sock, 3, "apps.favorites", json!(expected), 6);
+        changed(sock, 3, "quick_access.order", json!("recent"), 3);
+        // A refused launch is not counted: the next request is the pick's save.
+        let request = receive(sock);
+        assert_eq!(request.op, "launch");
+        refuse(sock, &request, "com.albox.system.dispatcher", "refused");
+        accept(sock, "apps.favorites", BOTH, 7);
+        // A value written by someone else replaces the history.
+        changed(sock, 3, "apps.recent", json!(SECOND), 2);
+        std::thread::sleep(Duration::from_millis(250));
+    });
+    assert_eq!(favorites(&rx), (FIRST.into(), true));
+    assert!(matches!(next(&rx), Update::Snapshot { .. }));
+    let flags = |prefs: &Prefs| {
+        let c = &prefs.config;
+        (c.show_favorites, c.show_recent, c.show_frequent)
+    };
+    assert_eq!(flags(&next_prefs(&rx)), (true, true, true));
+    // The repeated event reports nothing: the next update is the order's.
+    assert_eq!(next_prefs(&rx).config.order, "garbage");
+    assert_eq!(flags(&next_prefs(&rx)), (false, true, true));
+    assert_eq!(flags(&next_prefs(&rx)), (false, false, true));
+    assert_eq!(flags(&next_prefs(&rx)), (false, false, false));
+    pick(&commands, Operation::AddFavorite, SECOND);
+    pick(&commands, Operation::AddFavorite, third);
+    assert_eq!(favorites(&rx), (BOTH.into(), true));
+    assert_eq!(favorites(&rx), (all.clone(), true));
+    let prefs = next_prefs(&rx);
+    assert_eq!(
+        (prefs.config.order.as_str(), prefs.favorites.join(",")),
+        ("recent", all)
+    );
     pick(&commands, Operation::Launch, SECOND);
+    assert!(matches!(next(&rx), Update::Result { ok: false, .. }));
+    pick(&commands, Operation::RemoveFavorite, third);
+    assert_eq!(favorites(&rx), (BOTH.into(), true));
+    assert_eq!(next_prefs(&rx).recent, [SECOND]);
+    server.join().unwrap();
+}
+
+#[test]
+fn a_restarted_registry_is_subscribed_again() {
+    let (_commands, rx, server) = checked("restarted", Duration::from_millis(200), |sock| {
+        let stored = [("apps.favorites", json!(FIRST), 7)];
+        registry(sock, 3, &stored);
+        catalog(sock, 0);
+        // Nothing changed: nothing is reported.
+        registry(sock, 3, &stored);
+        registry(
+            sock,
+            4,
+            &[
+                ("apps.favorites", json!(SECOND), 1),
+                ("quick_access.order", json!("recent,frequent,favorites"), 1),
+            ],
+        );
+        // An event of another epoch asks for a new subscription at once.
+        changed(sock, 5, "quick_access.show_recent", json!(true), 9);
+        registry(sock, 5, &[("quick_access.show_recent", json!(false), 1)]);
+    });
+    assert_eq!(favorites(&rx), (FIRST.into(), true));
+    assert!(matches!(next(&rx), Update::Snapshot { .. }));
+    let prefs = next_prefs(&rx);
+    assert_eq!(prefs.favorites, [SECOND]);
+    assert_eq!(prefs.config.order, "recent,frequent,favorites");
+    assert!(!next_prefs(&rx).config.show_recent);
+    server.join().unwrap();
+}
+
+#[test]
+fn a_registry_that_is_late_or_silent_keeps_the_connection() {
+    let (commands, rx, server) = checked("silent", Duration::from_secs(1), |sock| {
+        not_up(sock);
+        catalog(sock, 0);
+        // No answer to the first check: the same connection goes on.
+        subscription(sock);
+        control(sock, "launch", SECOND);
+        // Not read yet: the history is read before it is saved.
+        registry(
+            sock,
+            3,
+            &[
+                ("apps.favorites", json!(FIRST), 1),
+                ("apps.recent", json!(FIRST), 1),
+                ("apps.frequent", json!("com.albox.app.first=4"), 1),
+            ],
+        );
+        accept(
+            sock,
+            "apps.recent",
+            "com.albox.app.second,com.albox.app.first",
+            2,
+        );
+        accept(
+            sock,
+            "apps.frequent",
+            "com.albox.app.first=4,com.albox.app.second=1",
+            2,
+        );
+    });
+    assert_eq!(favorites(&rx), (String::new(), false));
+    assert!(matches!(next(&rx), Update::Snapshot { .. }));
+    // Past the check and its timeout.
+    std::thread::sleep(Duration::from_millis(1200));
+    pick(&commands, Operation::Launch, SECOND);
+    assert!(matches!(next(&rx), Update::Result { ok: true, .. }));
+    let prefs = next_prefs(&rx);
+    assert_eq!(prefs.favorites, [FIRST]);
+    assert_eq!(prefs.recent, [SECOND, FIRST]);
+    server.join().unwrap();
+}
+
+#[test]
+fn failed_writes_are_kept_and_written_over_the_next_read() {
+    let (commands, rx, server) = checked("failed", Duration::from_secs(1), |sock| {
+        registry(sock, 3, &[("apps.favorites", json!(FIRST), 1)]);
+        catalog(sock, 0);
+        deny(sock, "apps.favorites");
+        control(sock, "launch", FIRST);
+        deny(sock, "apps.favorites");
+        deny(sock, "apps.recent");
+        deny(sock, "apps.frequent");
+        // Back, and someone else changed the stored favourites meanwhile.
+        let third = "com.albox.app.first,com.albox.app.third";
+        registry(sock, 3, &[("apps.favorites", json!(third), 2)]);
+        accept(sock, "apps.favorites", &format!("{third},{SECOND}"), 3);
+        accept(sock, "apps.recent", FIRST, 2);
+        accept(sock, "apps.frequent", "com.albox.app.first=1", 2);
+    });
+    assert_eq!(favorites(&rx), (FIRST.into(), true));
+    assert!(matches!(next(&rx), Update::Snapshot { .. }));
+    pick(&commands, Operation::AddFavorite, SECOND);
+    assert_eq!(favorites(&rx), (BOTH.into(), false));
+    pick(&commands, Operation::Launch, FIRST);
+    assert!(matches!(next(&rx), Update::Result { ok: true, .. }));
+    let prefs = next_prefs(&rx);
+    assert_eq!(prefs.favorite_save, Some(false));
+    assert_eq!(prefs.recent, [FIRST]);
+    let prefs = next_prefs(&rx);
+    assert_eq!(prefs.favorite_save, Some(true));
+    assert_eq!(prefs.favorites, [FIRST, "com.albox.app.third", SECOND]);
+    assert_eq!(prefs.recent, [FIRST]);
+    assert_eq!(prefs.frequent, [(FIRST.to_string(), 1)]);
+    server.join().unwrap();
+}
+
+#[test]
+fn a_value_that_is_not_a_string_is_no_read() {
+    let (commands, rx, server) = checked("novalue", NEVER, |sock| {
+        registry(sock, 3, &[("apps.favorites", json!(5), 1)]);
+        catalog(sock, 0);
+        registry(sock, 3, &[("apps.favorites", json!(FIRST), 1)]);
+        accept(sock, "apps.favorites", BOTH, 2);
+    });
+    assert_eq!(favorites(&rx), (String::new(), false));
+    assert!(matches!(next(&rx), Update::Snapshot { .. }));
+    pick(&commands, Operation::AddFavorite, SECOND);
+    assert_eq!(favorites(&rx), (BOTH.into(), true));
+    server.join().unwrap();
+}
+
+#[test]
+fn an_event_of_another_epoch_subscribes_at_once() {
+    let (_commands, rx, server) = checked("epoch", NEVER, |sock| {
+        registry(sock, 3, &[]);
+        catalog(sock, 0);
+        changed(sock, 4, "quick_access.show_recent", json!(true), 9);
+        registry(sock, 4, &[("quick_access.show_recent", json!(false), 1)]);
+    });
+    assert_eq!(favorites(&rx), (String::new(), true));
+    assert!(matches!(next(&rx), Update::Snapshot { .. }));
+    assert!(!next_prefs(&rx).config.show_recent);
+    server.join().unwrap();
+}
+
+/// A refused count the registry holds after all is not written again.
+#[test]
+fn a_count_found_stored_is_not_added_again() {
+    let (commands, rx, server) = checked("triedset", Duration::from_secs(1), |sock| {
+        registry(
+            sock,
+            3,
+            &[("apps.frequent", json!("com.albox.app.first=1"), 1)],
+        );
+        catalog(sock, 0);
+        control(sock, "launch", FIRST);
+        accept(sock, "apps.recent", FIRST, 2);
+        deny(sock, "apps.frequent");
+        registry(
+            sock,
+            4,
+            &[
+                ("apps.recent", json!(FIRST), 2),
+                ("apps.frequent", json!("com.albox.app.first=2"), 2),
+            ],
+        );
+        control(sock, "launch", SECOND);
+        accept(sock, "apps.recent", &format!("{SECOND},{FIRST}"), 3);
+        accept(
+            sock,
+            "apps.frequent",
+            "com.albox.app.first=2,com.albox.app.second=1",
+            3,
+        );
+    });
+    while !matches!(next(&rx), Update::Snapshot { .. }) {}
+    pick(&commands, Operation::Launch, FIRST);
+    std::thread::sleep(Duration::from_millis(1400));
+    pick(&commands, Operation::Launch, SECOND);
+    server.join().unwrap();
+}
+
+#[test]
+fn a_value_of_the_wrong_type_takes_the_default() {
+    let (_commands, rx, server) = checked("types", NEVER, |sock| {
+        registry(sock, 3, &[]);
+        catalog(sock, 0);
+        changed(sock, 3, "quick_access.show_frequent", json!(true), 2);
+        changed(sock, 3, "quick_access.show_frequent", json!("yes"), 3);
+        changed(sock, 3, "quick_access.show_recent", json!(false), 2);
+        changed(sock, 3, "quick_access.show_recent", json!(0), 3);
+        changed(sock, 3, "quick_access.order", json!("recent"), 2);
+        changed(sock, 3, "quick_access.order", json!(7), 3);
+        std::thread::sleep(Duration::from_millis(250));
+    });
+    while !matches!(next(&rx), Update::Snapshot { .. }) {}
+    assert!(next_prefs(&rx).config.show_frequent);
+    assert!(!next_prefs(&rx).config.show_frequent);
+    assert!(!next_prefs(&rx).config.show_recent);
+    assert!(next_prefs(&rx).config.show_recent);
+    assert_eq!(next_prefs(&rx).config.order, "recent");
+    assert_eq!(next_prefs(&rx).config.order, "favorites,recent,frequent");
+    server.join().unwrap();
+}
+
+fn launch_first(rx: &Receiver<Update>, commands: &mpsc::SyncSender<dispatcher::Command>) {
+    while !matches!(next(rx), Update::Snapshot { .. }) {}
+    pick(commands, Operation::Launch, FIRST);
+}
+
+/// A count the registry stored just before the connection was lost.
+#[test]
+fn a_count_stored_before_a_lost_connection_is_not_added_twice() {
+    let dir = std::env::temp_dir().join(format!("albox-lostset-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let socket = dir.join("broker.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let server = std::thread::spawn(move || {
+        let (sock, _) = listener.accept().unwrap();
+        hello(&sock);
+        registry(
+            &sock,
+            3,
+            &[("apps.frequent", json!("com.albox.app.first=1"), 1)],
+        );
+        catalog(&sock, 0);
+        control(&sock, "launch", FIRST);
+        accept(&sock, "apps.recent", FIRST, 2);
+        let set = receive(&sock);
+        assert_eq!(set.payload["value"], json!("com.albox.app.first=2"));
+        drop(sock);
+        let (sock, _) = listener.accept().unwrap();
+        hello(&sock);
+        registry(
+            &sock,
+            4,
+            &[
+                ("apps.recent", json!(FIRST), 2),
+                ("apps.frequent", json!("com.albox.app.first=2"), 2),
+            ],
+        );
+        catalog(&sock, 0);
+        let again = recv_message(
+            &sock,
+            MAX_REQUEST_LEN,
+            Deadline::after(Duration::from_secs(1)),
+        );
+        assert!(again.is_err(), "written again");
+        std::fs::remove_dir_all(dir).unwrap();
+    });
+    let (tx, rx) = mpsc::channel();
+    let commands = dispatcher::spawn_with_check(socket, NEVER, move |u| {
+        let _ = tx.send(u);
+    });
+    launch_first(&rx, &commands);
+    server.join().unwrap();
+}
+
+/// A write without a reply that was stored, then a refused one.
+#[test]
+fn a_late_count_and_a_refused_one_are_not_added_twice() {
+    let (commands, rx, server) = checked("latecount", Duration::from_secs(3), |sock| {
+        registry(
+            sock,
+            3,
+            &[("apps.frequent", json!("com.albox.app.first=1"), 1)],
+        );
+        catalog(sock, 0);
+        control(sock, "launch", FIRST);
+        accept(sock, "apps.recent", FIRST, 2);
+        // Stored, but no reply within the timeout.
+        let set = receive(sock);
+        assert_eq!(set.payload["value"], json!("com.albox.app.first=2"));
+        control(sock, "launch", FIRST);
+        accept(sock, "apps.recent", FIRST, 3);
+        deny(sock, "apps.frequent");
+        registry(
+            sock,
+            4,
+            &[
+                ("apps.recent", json!(FIRST), 3),
+                ("apps.frequent", json!("com.albox.app.first=2"), 2),
+            ],
+        );
+        accept(sock, "apps.frequent", "com.albox.app.first=3", 3);
+    });
+    launch_first(&rx, &commands);
+    std::thread::sleep(Duration::from_millis(900));
+    pick(&commands, Operation::Launch, FIRST);
     server.join().unwrap();
 }
