@@ -30,7 +30,7 @@ pub struct Config {
     pub order: String,
 }
 
-/// Defaults; `data/launcher-preference.toml` declares the same values.
+/// Defaults; `files/albox-ipc/launcher-preference.toml` declares the same values.
 pub const DEFAULT_SHOW_FAVORITES: bool = true;
 pub const DEFAULT_SHOW_RECENT: bool = true;
 pub const DEFAULT_SHOW_FREQUENT: bool = false;
@@ -196,7 +196,7 @@ mod tests {
 
     #[test]
     fn declaration_defaults_match() {
-        let text = include_str!("../data/launcher-preference.toml");
+        let text = include_str!("../files/albox-ipc/launcher-preference.toml");
         let table = |name: &str| {
             let head = format!("[\"{name}\"]\n");
             let rest = text.split_once(&head).expect(name).1;
