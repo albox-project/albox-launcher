@@ -41,7 +41,8 @@ ui/
 src/                            Rust: controller, dispatcher, navigation, model, quick_access, debug
 tests/                          tests and renders
 assets/                         fonts, images, shadows
-data/                           registry declaration (launcher-preference.toml), installed tile list (tiles.toml)
+data/                           installed tile list (tiles.toml)
+files/albox-ipc/                app manifest (app.toml), registry declaration (launcher-preference.toml)
 docs/                           design documents (the designer's)
 ```
 
@@ -104,7 +105,7 @@ grows when the text needs more.
 
 The row shows the apps of up to three sources, in the configured order, and then
 the other apps, six in all. The registry keys, declared in
-`data/launcher-preference.toml`:
+`files/albox-ipc/launcher-preference.toml`:
 
 | Key | Default | Meaning |
 |---|---|---|

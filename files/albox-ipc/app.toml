@@ -1,0 +1,7 @@
+id = "com.albox.app.launcher"
+name = "Albox Launcher"
+icon = "⌂"
+command = ["/usr/apps/com.albox.app.launcher/albox-launcher"]
+
+[env]
+WAYLAND_SOCKET = "3"
