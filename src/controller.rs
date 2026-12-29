@@ -512,6 +512,10 @@ impl LauncherHandles {
                 *self.tiles.borrow_mut() = tiles;
                 *self.running.borrow_mut() = running;
                 self.available.set(true);
+                if window.get_toast() == UNAVAILABLE_TOAST {
+                    self.toast_timer.stop();
+                    window.set_toast("".into());
+                }
                 self.views.set_vec(
                     self.tiles
                         .borrow()
@@ -584,7 +588,7 @@ impl LauncherHandles {
             Update::Unavailable => {
                 self.available.set(false);
                 window.set_mode(MODE_BROWSE);
-                show_toast(window, &self.toast_timer, "Dispatcher unavailable");
+                show_toast(window, &self.toast_timer, UNAVAILABLE_TOAST);
             }
             Update::Result { op, id, ok } => {
                 window.set_mode(MODE_BROWSE);
@@ -598,7 +602,11 @@ impl LauncherHandles {
                 }
                 let failed = format!("Failed {id}");
                 if !ok {
-                    show_toast(window, &self.toast_timer, &failed);
+                    if self.available.get() {
+                        show_toast(window, &self.toast_timer, &failed);
+                    } else if window.get_toast() != UNAVAILABLE_TOAST {
+                        show_toast(window, &self.toast_timer, UNAVAILABLE_TOAST);
+                    }
                 } else if window.get_toast() == failed.as_str() {
                     // A retry that succeeds must not leave its own failure on screen.
                     self.toast_timer.stop();
@@ -608,6 +616,8 @@ impl LauncherHandles {
         }
     }
 }
+
+const UNAVAILABLE_TOAST: &str = "Dispatcher unavailable";
 
 fn queue(
     sender: &SyncSender<Command>,
@@ -815,7 +825,7 @@ fn wire_actions(
                 return;
             }
             if !h.available.get() {
-                show_toast(&w, &h.toast_timer, "Dispatcher unavailable");
+                show_toast(&w, &h.toast_timer, UNAVAILABLE_TOAST);
                 return;
             }
             if let Some(tile) = h.tiles.borrow().get(index) {
@@ -1072,7 +1082,7 @@ fn wire_pointer_and_menus(
                 return;
             }
             if !h.available.get() {
-                show_toast(&w, &h.toast_timer, "Dispatcher unavailable");
+                show_toast(&w, &h.toast_timer, UNAVAILABLE_TOAST);
                 return;
             }
             let op = match index {

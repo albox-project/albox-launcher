@@ -1125,3 +1125,461 @@ fn without_a_broker_uid_file_the_broker_is_not_contacted() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn broker_restart_recovers_ui_state_and_commands() {
+    use albox_ipc::broker::{Broker, BrokerConfig};
+    use albox_ipc::BusClient;
+    use std::collections::HashSet;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    struct LiveDispatcherState {
+        apps: Vec<Value>,
+        running: HashSet<String>,
+        epoch: u64,
+        seq: u64,
+        ops_seen: Vec<(String, String)>,
+    }
+
+    fn proc_start_time(pid: u32) -> u64 {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        let after = stat.rsplit_once(')').unwrap().1;
+        let fields: Vec<&str> = after.split_whitespace().collect();
+        fields[19].parse().unwrap()
+    }
+
+    fn start_broker(socket: &std::path::Path, id_dir: &std::path::Path, uid: u32) -> Broker {
+        let mut cfg = BrokerConfig::new(socket, id_dir);
+        cfg.root_uid = uid;
+        cfg.trusted_owner = uid;
+        Broker::start(cfg).unwrap()
+    }
+
+    fn run_live_dispatcher(
+        socket: std::path::PathBuf,
+        uid: u32,
+        state: Arc<Mutex<LiveDispatcherState>>,
+        stop: Arc<AtomicBool>,
+        ready: Arc<AtomicBool>,
+        push_epoch_event: Arc<AtomicBool>,
+    ) {
+        let mut bus = loop {
+            if stop.load(Ordering::Acquire) {
+                return;
+            }
+            match BusClient::connect(
+                &socket,
+                "com.albox.system.dispatcher",
+                Duration::from_millis(200),
+                uid,
+            ) {
+                Ok(b) => break b,
+                Err(_) => continue,
+            }
+        };
+        ready.store(true, Ordering::Release);
+        let mut subscribers: Vec<String> = Vec::new();
+        while !stop.load(Ordering::Acquire) {
+            if push_epoch_event.swap(false, Ordering::AcqRel) {
+                let (epoch, seq) = {
+                    let st = state.lock().unwrap();
+                    (st.epoch, st.seq)
+                };
+                for sub in &subscribers {
+                    let _ = bus.send_event(
+                        sub,
+                        "app_state",
+                        json!({
+                            "epoch": epoch,
+                            "seq": seq,
+                            "data": {"type": "exited", "id": "org.example.vendor"}
+                        }),
+                    );
+                }
+            }
+            let msg = match bus.recv(Duration::from_millis(40)) {
+                Ok(m) => m,
+                Err(albox_ipc::Error::Timeout) => continue,
+                Err(_) => return,
+            };
+            if msg.kind != Kind::Request {
+                continue;
+            }
+            let from = msg.from.clone().unwrap_or_default();
+            match msg.op.as_str() {
+                "identify_pid" => {
+                    let pid = msg.payload["pid"].as_u64().unwrap() as u32;
+                    let start_time = proc_start_time(pid);
+                    let _ = bus.reply(
+                        &msg,
+                        json!({"app_id": "com.albox.app.launcher", "start_time": start_time}),
+                    );
+                }
+                "snapshot" => {
+                    let payload = {
+                        let st = state.lock().unwrap();
+                        let mut running: Vec<String> = st.running.iter().cloned().collect();
+                        running.sort();
+                        json!({
+                            "apps": st.apps,
+                            "running": running,
+                            "cursor": {"epoch": st.epoch, "seq": st.seq}
+                        })
+                    };
+                    let _ = bus.reply(&msg, payload);
+                }
+                "subscribe" => {
+                    if !subscribers.contains(&from) {
+                        subscribers.push(from);
+                    }
+                    let cursor = {
+                        let st = state.lock().unwrap();
+                        json!({"epoch": st.epoch, "seq": st.seq})
+                    };
+                    let _ = bus.reply(&msg, json!({"cursor": cursor}));
+                }
+                "launch" | "activate" | "stop" => {
+                    let id = msg.payload["id"].as_str().unwrap_or("").to_string();
+                    {
+                        let mut st = state.lock().unwrap();
+                        st.ops_seen.push((msg.op.clone(), id.clone()));
+                        if msg.op == "launch" {
+                            st.running.insert(id.clone());
+                        }
+                    }
+                    let _ = bus.reply(&msg, json!({"id": id}));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn wait_for(
+        rx: &Receiver<Update>,
+        timeout: Duration,
+        label: &str,
+        mut f: impl FnMut(Update) -> bool,
+    ) {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let remaining = deadline
+                .checked_duration_since(Instant::now())
+                .unwrap_or_else(|| panic!("timed out waiting for {label}"));
+            let update = rx
+                .recv_timeout(remaining)
+                .unwrap_or_else(|e| panic!("timed out waiting for {label}: {e}"));
+            if f(update) {
+                return;
+            }
+        }
+    }
+
+    std::thread::spawn(|| {
+        let dir =
+            std::env::temp_dir().join(format!("albox-broker-restart-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let id_dir = dir.join("identities");
+        std::fs::create_dir_all(&id_dir).unwrap();
+        let socket = dir.join("broker.sock");
+        let uid = unsafe { libc::geteuid() };
+        let exe = std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap();
+        let id_file = id_dir.join("com.albox.system.dispatcher.toml");
+        std::fs::write(
+            &id_file,
+            format!(
+                "id = \"com.albox.system.dispatcher\"\nexe = {}\nuid = {uid}\n",
+                serde_json::to_string(&exe.to_string_lossy()).unwrap()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&id_file, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let state = Arc::new(Mutex::new(LiveDispatcherState {
+            apps: vec![
+                json!({"id": "com.albox.app.first", "name": "First", "icon": "F"}),
+                json!({"id": "com.albox.app.second", "name": "Second", "icon": "S"}),
+                json!({"id": "com.albox.app.launcher", "name": "Launcher"}),
+            ],
+            running: HashSet::from(["com.albox.app.launcher".to_string()]),
+            epoch: 7,
+            seq: 1,
+            ops_seen: Vec::new(),
+        }));
+
+        let broker1 = start_broker(&socket, &id_dir, uid);
+        let stop1 = Arc::new(AtomicBool::new(false));
+        let ready1 = Arc::new(AtomicBool::new(false));
+        let push1 = Arc::new(AtomicBool::new(false));
+        let disp1 = {
+            let s = socket.clone();
+            let st = state.clone();
+            let stop = stop1.clone();
+            let ready = ready1.clone();
+            let push = push1.clone();
+            std::thread::spawn(move || run_live_dispatcher(s, uid, st, stop, ready, push))
+        };
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !ready1.load(Ordering::Acquire) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(ready1.load(Ordering::Acquire), "dispatcher 1 did not hello");
+
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
+        slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).unwrap();
+        let ui = MainWindow::new().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let commands = dispatcher::spawn(socket.clone(), Some(uid), move |u| {
+            let _ = tx.send(u);
+        });
+        let handles = controller::wire_window(&ui, commands.clone());
+
+        // Phase 1: initial snapshot.
+        wait_for(
+            &rx,
+            Duration::from_secs(5),
+            "initial snapshot",
+            |u| match u {
+                u @ Update::Snapshot { .. } => {
+                    handles.apply(&ui, u);
+                    true
+                }
+                u @ Update::Prefs(_) => {
+                    handles.apply(&ui, u);
+                    false
+                }
+                other => panic!("phase 1 unexpected: {other:?}"),
+            },
+        );
+        assert!(handles.available.get());
+        let tile_ids = |h: &controller::LauncherHandles| -> Vec<String> {
+            h.tiles.borrow().iter().map(|t| t.id.clone()).collect()
+        };
+        assert_eq!(tile_ids(&handles), vec![FIRST, SECOND]);
+        assert_eq!(
+            *handles.running.borrow(),
+            HashSet::from(["com.albox.app.launcher".to_string()])
+        );
+
+        // Unrelated toast survives a Snapshot (only UNAVAILABLE_TOAST is cleared).
+        ui.set_toast("Failed com.albox.app.first".into());
+        let tiles_copy = handles.tiles.borrow().clone();
+        let running_copy = handles.running.borrow().clone();
+        handles.apply(
+            &ui,
+            Update::Snapshot {
+                tiles: tiles_copy,
+                running: running_copy,
+            },
+        );
+        assert_eq!(ui.get_toast().as_str(), "Failed com.albox.app.first");
+        ui.set_toast("".into());
+
+        // Phase 2: broker stop -> Unavailable.
+        broker1.shutdown();
+        stop1.store(true, Ordering::Release);
+        disp1.join().unwrap();
+        wait_for(&rx, Duration::from_secs(5), "unavailable", |u| match u {
+            u @ Update::Unavailable => {
+                handles.apply(&ui, u);
+                true
+            }
+            u @ Update::Prefs(_) => {
+                handles.apply(&ui, u);
+                false
+            }
+            _ => false,
+        });
+        assert!(!handles.available.get());
+        assert_eq!(ui.get_toast().as_str(), "Dispatcher unavailable");
+
+        // Outage failure fallback sets unavailable toast when toast was empty.
+        ui.set_toast("".into());
+        handles.apply(
+            &ui,
+            Update::Result {
+                op: Operation::Launch,
+                id: SECOND.into(),
+                ok: false,
+            },
+        );
+        assert_eq!(ui.get_toast().as_str(), "Dispatcher unavailable");
+
+        // Phase 2b: command queued during outage fails and preserves unavailable toast.
+        commands
+            .send(dispatcher::Command {
+                op: Operation::Launch,
+                id: SECOND.into(),
+            })
+            .unwrap();
+        wait_for(
+            &rx,
+            Duration::from_secs(5),
+            "outage launch failure",
+            |u| match u {
+                u @ Update::Result { ok: false, .. } => {
+                    handles.apply(&ui, u);
+                    true
+                }
+                u @ (Update::Unavailable | Update::Prefs(_)) => {
+                    handles.apply(&ui, u);
+                    false
+                }
+                other => panic!("phase 2b unexpected: {other:?}"),
+            },
+        );
+        assert!(!handles.available.get());
+        assert_eq!(ui.get_toast().as_str(), "Dispatcher unavailable");
+
+        // Phase 3: mutate state during outage (same epoch), restart broker, dispatcher lags.
+        {
+            let mut st = state.lock().unwrap();
+            st.apps
+                .push(json!({"id": "org.example.vendor", "name": "Vendor", "icon": "V"}));
+            st.running.insert(SECOND.to_string());
+            st.seq = 2;
+        }
+        let broker2 = start_broker(&socket, &id_dir, uid);
+        while rx.try_recv().is_ok() {}
+        let mut unavail_seen = 0;
+        wait_for(
+            &rx,
+            Duration::from_secs(10),
+            "two unavailable retries",
+            |u| {
+                if matches!(u, Update::Unavailable) {
+                    unavail_seen += 1;
+                }
+                unavail_seen >= 2
+            },
+        );
+        let stop2 = Arc::new(AtomicBool::new(false));
+        let ready2 = Arc::new(AtomicBool::new(false));
+        let push2 = Arc::new(AtomicBool::new(false));
+        let disp2 = {
+            let s = socket.clone();
+            let st = state.clone();
+            let stop = stop2.clone();
+            let ready = ready2.clone();
+            let push = push2.clone();
+            std::thread::spawn(move || run_live_dispatcher(s, uid, st, stop, ready, push))
+        };
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !ready2.load(Ordering::Acquire) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(ready2.load(Ordering::Acquire), "dispatcher 2 did not hello");
+
+        // Phase 4: auto-reconnect & recovery.
+        wait_for(
+            &rx,
+            Duration::from_secs(10),
+            "recovery snapshot",
+            |u| match u {
+                u @ Update::Snapshot { .. } => {
+                    handles.apply(&ui, u);
+                    true
+                }
+                u @ (Update::Unavailable | Update::Prefs(_)) => {
+                    handles.apply(&ui, u);
+                    false
+                }
+                other => panic!("phase 4 unexpected: {other:?}"),
+            },
+        );
+        assert!(handles.available.get());
+        assert_eq!(ui.get_toast().as_str(), "");
+        assert_eq!(
+            tile_ids(&handles),
+            vec![FIRST, SECOND, "org.example.vendor"]
+        );
+        assert_eq!(
+            *handles.running.borrow(),
+            HashSet::from(["com.albox.app.launcher".to_string(), SECOND.to_string()])
+        );
+
+        // Phase 5: post-recovery launch & activate.
+        commands
+            .send(dispatcher::Command {
+                op: Operation::Launch,
+                id: "org.example.vendor".into(),
+            })
+            .unwrap();
+        commands
+            .send(dispatcher::Command {
+                op: Operation::Activate,
+                id: SECOND.into(),
+            })
+            .unwrap();
+        let mut ok_count = 0;
+        wait_for(
+            &rx,
+            Duration::from_secs(5),
+            "post-recovery commands",
+            |u| match u {
+                u @ Update::Result { ok: true, .. } => {
+                    handles.apply(&ui, u);
+                    ok_count += 1;
+                    ok_count >= 2
+                }
+                u @ Update::Prefs(_) => {
+                    handles.apply(&ui, u);
+                    false
+                }
+                other => panic!("phase 5 unexpected: {other:?}"),
+            },
+        );
+        {
+            let st = state.lock().unwrap();
+            assert_eq!(
+                st.ops_seen,
+                vec![
+                    ("launch".into(), "org.example.vendor".into()),
+                    ("activate".into(), SECOND.into()),
+                ]
+            );
+            assert!(st.running.contains("org.example.vendor"));
+        }
+
+        // Phase 6: new epoch event forces resnapshot; remove SECOND which is in handles.running.
+        {
+            let mut st = state.lock().unwrap();
+            st.epoch = 8;
+            st.seq = 1;
+            st.running.remove(SECOND);
+        }
+        push2.store(true, Ordering::Release);
+        wait_for(
+            &rx,
+            Duration::from_secs(5),
+            "epoch resnapshot",
+            |u| match u {
+                u @ Update::Snapshot { .. } => {
+                    handles.apply(&ui, u);
+                    true
+                }
+                u @ (Update::Prefs(_) | Update::Running(_)) => {
+                    handles.apply(&ui, u);
+                    false
+                }
+                other => panic!("phase 6 unexpected: {other:?}"),
+            },
+        );
+        assert_eq!(
+            *handles.running.borrow(),
+            HashSet::from([
+                "com.albox.app.launcher".to_string(),
+                "org.example.vendor".to_string(),
+            ])
+        );
+
+        stop2.store(true, Ordering::Release);
+        disp2.join().unwrap();
+        broker2.shutdown();
+        let _ = std::fs::remove_dir_all(dir);
+        println!("LAUNCHER_BROKER_RESTART PASS");
+    })
+    .join()
+    .unwrap();
+}

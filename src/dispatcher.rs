@@ -5,7 +5,7 @@ use crate::quick_access::{Config, DEFAULT_ORDER_TEXT};
 use albox_ipc::broker::{read_broker_uid, BROKER_UID_FILE};
 use albox_ipc::{BusClient, Cursor, Event, Kind, Message};
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 use std::time::{Duration, Instant};
@@ -40,6 +40,69 @@ const FREQUENT_MAX: usize = 16;
 const TIMEOUT: Duration = Duration::from_millis(500);
 /// The dispatcher answers a stop only when the app has ended (2 s grace).
 const STOP_TIMEOUT: Duration = Duration::from_secs(3);
+const INITIAL_BACKOFF: Duration = Duration::from_millis(100);
+const MAX_BACKOFF: Duration = Duration::from_secs(2);
+const BACKOFF_RESET_AFTER: Duration = Duration::from_secs(5);
+
+fn is_favorite_op(op: Operation) -> bool {
+    matches!(op, Operation::AddFavorite | Operation::RemoveFavorite)
+}
+
+fn next_backoff(current: Duration) -> Duration {
+    current.saturating_mul(2).min(MAX_BACKOFF)
+}
+
+fn reset_backoff_if_healthy(backoff: Duration, uptime: Duration) -> Duration {
+    if uptime >= BACKOFF_RESET_AFTER {
+        INITIAL_BACKOFF
+    } else {
+        backoff
+    }
+}
+
+fn drain_unavailable(
+    rx: &Receiver<Command>,
+    pending_favs: &mut VecDeque<Command>,
+    notify: &impl Fn(Update),
+) -> bool {
+    loop {
+        match rx.try_recv() {
+            Ok(cmd) if is_favorite_op(cmd.op) => pending_favs.push_back(cmd),
+            Ok(cmd) => notify(Update::Result {
+                op: cmd.op,
+                id: cmd.id,
+                ok: false,
+            }),
+            Err(TryRecvError::Empty) => return true,
+            Err(TryRecvError::Disconnected) => return false,
+        }
+    }
+}
+
+fn wait_backoff(
+    rx: &Receiver<Command>,
+    delay: Duration,
+    pending_favs: &mut VecDeque<Command>,
+    notify: &impl Fn(Update),
+) -> bool {
+    let deadline = Instant::now() + delay;
+    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+        if remaining.is_zero() {
+            break;
+        }
+        match rx.recv_timeout(remaining) {
+            Ok(cmd) if is_favorite_op(cmd.op) => pending_favs.push_back(cmd),
+            Ok(cmd) => notify(Update::Result {
+                op: cmd.op,
+                id: cmd.id,
+                ok: false,
+            }),
+            Err(mpsc::RecvTimeoutError::Timeout) => break,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return false,
+        }
+    }
+    drain_unavailable(rx, pending_favs, notify)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
@@ -525,6 +588,9 @@ fn event(
         return Ok(());
     }
     let item: Event = serde_json::from_value(message.payload).map_err(|e| e.to_string())?;
+    if item.epoch == position.epoch && item.seq <= position.seq {
+        return Ok(());
+    }
     position
         .apply(&item)
         .map_err(|_| "dispatcher sequence gap")?;
@@ -570,7 +636,8 @@ fn run(
     rx: Receiver<Command>,
     notify: impl Fn(Update),
 ) {
-    let mut backoff = Duration::from_millis(100);
+    let mut backoff = INITIAL_BACKOFF;
+    let mut pending_favs: VecDeque<Command> = VecDeque::new();
     // Kept across reconnects, for a registry that does not answer.
     let mut registry = Registry::new(check);
     let mut shown = Prefs::default();
@@ -583,15 +650,20 @@ fn run(
             });
         let Some(mut bus) = connected else {
             notify(Update::Unavailable);
-            std::thread::sleep(backoff);
-            backoff = (backoff * 2).min(Duration::from_secs(2));
+            if !wait_backoff(&rx, backoff, &mut pending_favs, &notify) {
+                return;
+            }
+            backoff = next_backoff(backoff);
             continue;
         };
         // Before the snapshot, so that Quick access never reorders under the first focus.
         registry.connected();
         let Ok(subscribed) = registry.subscribe(&mut bus) else {
             notify(Update::Unavailable);
-            std::thread::sleep(backoff);
+            if !wait_backoff(&rx, backoff, &mut pending_favs, &notify) {
+                return;
+            }
+            backoff = next_backoff(backoff);
             continue;
         };
         let saved = registry.favorites_saved();
@@ -600,11 +672,14 @@ fn run(
             Ok(snapshot) => snapshot,
             Err(_) => {
                 notify(Update::Unavailable);
-                std::thread::sleep(backoff);
+                if !wait_backoff(&rx, backoff, &mut pending_favs, &notify) {
+                    return;
+                }
+                backoff = next_backoff(backoff);
                 continue;
             }
         };
-        backoff = Duration::from_millis(100);
+        let connected_at = Instant::now();
         // Changes cut off by the last connection go out now, after the app list:
         // a write that drops the connection must not keep the list away. A lost
         // connection shows in the loop below.
@@ -626,8 +701,17 @@ fn run(
                     Err(()) => break 'connected,
                 }
             }
-            match rx.try_recv() {
-                Ok(cmd) if matches!(cmd.op, Operation::AddFavorite | Operation::RemoveFavorite) => {
+            loop {
+                let cmd = if let Some(fav) = pending_favs.pop_front() {
+                    fav
+                } else {
+                    match rx.try_recv() {
+                        Ok(cmd) => cmd,
+                        Err(TryRecvError::Disconnected) => return,
+                        Err(TryRecvError::Empty) => break,
+                    }
+                };
+                if is_favorite_op(cmd.op) {
                     registry
                         .favorites
                         .change(cmd.op == Operation::AddFavorite, &cmd.id);
@@ -637,14 +721,18 @@ fn run(
                     if sent.is_err() {
                         break 'connected;
                     }
-                }
-                Ok(cmd) => {
+                } else {
                     let result = bus.request(
                         DISPATCHER,
                         cmd.op.as_str(),
                         json!({"id":cmd.id}),
                         op_timeout(cmd.op),
                     );
+                    let fatal = matches!(
+                        &result,
+                        Err(albox_ipc::Error::Remote { code, .. }) if code == "target_unavailable"
+                    ) || (result.is_err()
+                        && !matches!(&result, Err(albox_ipc::Error::Remote { .. })));
                     let ok = result
                         .as_ref()
                         .is_ok_and(|reply| reply.payload["id"] == cmd.id);
@@ -653,14 +741,20 @@ fn run(
                         registry.recent.change(true, &cmd.id);
                         registry.frequent.change(true, &cmd.id);
                     }
+                    if fatal {
+                        notify(Update::Unavailable);
+                        notify(Update::Result {
+                            op: cmd.op,
+                            id: cmd.id,
+                            ok: false,
+                        });
+                        break 'connected;
+                    }
                     notify(Update::Result {
                         op: cmd.op,
                         id: cmd.id,
                         ok,
                     });
-                    if result.is_err() && !matches!(result, Err(albox_ipc::Error::Remote { .. })) {
-                        break 'connected;
-                    }
                     if launched {
                         let (saved, sent) = flush(&mut registry, &mut bus);
                         publish(&registry, &mut shown, saved, &notify);
@@ -669,8 +763,6 @@ fn run(
                         }
                     }
                 }
-                Err(TryRecvError::Disconnected) => return,
-                Err(TryRecvError::Empty) => {}
             }
             match bus.recv(Duration::from_millis(40)) {
                 Ok(message) if message.from.as_deref() == Some(REGISTRY) => {
@@ -693,8 +785,11 @@ fn run(
             }
         }
         notify(Update::Unavailable);
-        std::thread::sleep(backoff);
-        backoff = (backoff * 2).min(Duration::from_secs(2));
+        backoff = reset_backoff_if_healthy(backoff, connected_at.elapsed());
+        if !wait_backoff(&rx, backoff, &mut pending_favs, &notify) {
+            return;
+        }
+        backoff = next_backoff(backoff);
     }
 }
 #[cfg(test)]
@@ -784,5 +879,590 @@ mod tests {
         owned.stored("com.x.a=3");
         assert_eq!(owned.entries, [("com.x.a".into(), 3)]);
         assert!(owned.pending.is_empty());
+    }
+
+    fn test_uid() -> u32 {
+        unsafe { libc::geteuid() }
+    }
+
+    fn temp_sock(name: &str) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("albox-disp-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("broker.sock");
+        (dir, sock)
+    }
+
+    fn recv_req(sock: &std::os::unix::net::UnixStream) -> Message {
+        albox_ipc::recv_message(
+            sock,
+            albox_ipc::MAX_REQUEST_LEN,
+            albox_ipc::Deadline::after(Duration::from_secs(3)),
+        )
+        .unwrap()
+        .message
+    }
+
+    fn send_msg(sock: &std::os::unix::net::UnixStream, msg: Message) {
+        albox_ipc::send_message(
+            sock,
+            msg,
+            albox_ipc::MAX_REPLY_LEN,
+            None,
+            albox_ipc::Deadline::after(Duration::from_secs(2)),
+        )
+        .unwrap();
+    }
+
+    fn reply_msg(sock: &std::os::unix::net::UnixStream, req: &Message, payload: Value) {
+        let mut msg = Message::new(Kind::Reply, req.id, &req.op, payload);
+        msg.from.clone_from(&req.to);
+        send_msg(sock, msg);
+    }
+
+    fn error_msg(sock: &std::os::unix::net::UnixStream, req: &Message, from: &str, code: &str) {
+        let mut msg = Message::new(
+            Kind::Error,
+            req.id,
+            &req.op,
+            json!({ "code": code, "message": code }),
+        );
+        msg.from = Some(from.into());
+        send_msg(sock, msg);
+    }
+
+    fn accept_hello(sock: &std::os::unix::net::UnixStream) {
+        let req = recv_req(sock);
+        assert_eq!(req.op, "hello");
+        reply_msg(sock, &req, json!({}));
+    }
+
+    fn accept_registry_sub(sock: &std::os::unix::net::UnixStream, favorites: &str) {
+        let req = recv_req(sock);
+        assert_eq!(req.op, "subscribe");
+        assert_eq!(req.to.as_deref(), Some(REGISTRY));
+        reply_msg(
+            sock,
+            &req,
+            json!({
+                "epoch": 3,
+                "seq": 1,
+                "gap": false,
+                "snapshot": [{"key": FAVORITES_KEY, "value": favorites, "revision": 1}]
+            }),
+        );
+    }
+
+    fn accept_snapshot_and_sub(sock: &std::os::unix::net::UnixStream, epoch: u64, seq: u64) {
+        let snap = recv_req(sock);
+        assert_eq!(snap.op, "snapshot");
+        reply_msg(
+            sock,
+            &snap,
+            json!({
+                "apps": [{"id": "com.albox.app.first", "name": "First", "icon": "F"}],
+                "running": [],
+                "cursor": {"epoch": epoch, "seq": seq}
+            }),
+        );
+        let sub = recv_req(sock);
+        assert_eq!(sub.op, "subscribe");
+        assert_eq!(sub.to.as_deref(), Some(DISPATCHER));
+        reply_msg(sock, &sub, json!({"cursor": {"epoch": epoch, "seq": seq}}));
+    }
+
+    fn send_app_event(sock: &std::os::unix::net::UnixStream, epoch: u64, seq: u64, data: Value) {
+        let mut msg = Message::new(
+            Kind::Event,
+            0,
+            "app_state",
+            json!({"epoch": epoch, "seq": seq, "data": data}),
+        );
+        msg.from = Some(DISPATCHER.into());
+        send_msg(sock, msg);
+    }
+
+    #[test]
+    fn outage_exits_promptly_when_sender_drops_during_backoff() {
+        let (dir, sock) = temp_sock("exit-drop");
+        let (utx, urx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(16);
+        let worker = std::thread::spawn(move || {
+            run(
+                &sock,
+                Duration::from_secs(600),
+                Some(test_uid()),
+                rx,
+                move |u| {
+                    let _ = utx.send(u);
+                },
+            );
+        });
+        assert!(matches!(
+            urx.recv_timeout(Duration::from_secs(2)),
+            Ok(Update::Unavailable)
+        ));
+        let start = Instant::now();
+        drop(tx);
+        worker.join().unwrap();
+        assert!(start.elapsed() < Duration::from_millis(500));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn outage_drains_queued_commands_as_failed_and_preserves_favorites() {
+        let (dir, sock) = temp_sock("drain-outage");
+        let (utx, urx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(16);
+        let sock_clone = sock.clone();
+        let worker = std::thread::spawn(move || {
+            run(
+                &sock_clone,
+                Duration::from_secs(600),
+                Some(test_uid()),
+                rx,
+                move |u| {
+                    let _ = utx.send(u);
+                },
+            );
+        });
+        tx.send(Command {
+            op: Operation::Launch,
+            id: "com.albox.app.first".into(),
+        })
+        .unwrap();
+        tx.send(Command {
+            op: Operation::Activate,
+            id: "com.albox.app.second".into(),
+        })
+        .unwrap();
+        tx.send(Command {
+            op: Operation::AddFavorite,
+            id: "com.albox.app.first".into(),
+        })
+        .unwrap();
+
+        let mut saw_unavail = false;
+        let mut failed_ops = Vec::new();
+        while failed_ops.len() < 2 {
+            match urx.recv_timeout(Duration::from_secs(2)).unwrap() {
+                Update::Unavailable => saw_unavail = true,
+                Update::Result { op, id, ok } => {
+                    assert!(!ok);
+                    failed_ops.push((op, id));
+                }
+                other => panic!("unexpected update during outage: {other:?}"),
+            }
+        }
+        assert!(saw_unavail);
+        assert_eq!(
+            failed_ops,
+            vec![
+                (Operation::Launch, "com.albox.app.first".into()),
+                (Operation::Activate, "com.albox.app.second".into()),
+            ]
+        );
+
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let server = std::thread::spawn(move || {
+            let (conn, _) = listener.accept().unwrap();
+            accept_hello(&conn);
+            accept_registry_sub(&conn, "");
+            accept_snapshot_and_sub(&conn, 7, 1);
+            let req = recv_req(&conn);
+            assert_eq!(req.to.as_deref(), Some(REGISTRY));
+            assert_eq!(req.op, "set");
+            assert_eq!(req.payload["key"], FAVORITES_KEY);
+            assert_eq!(req.payload["value"], "com.albox.app.first");
+            reply_msg(&conn, &req, json!({"ok": true, "revision": 2}));
+        });
+        server.join().unwrap();
+        drop(tx);
+        worker.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn snapshot_failure_backs_off() {
+        let (dir, sock) = temp_sock("snap-backoff");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let server = std::thread::spawn(move || {
+            let mut times = Vec::new();
+            for _ in 0..3 {
+                let (conn, _) = listener.accept().unwrap();
+                times.push(Instant::now());
+                accept_hello(&conn);
+                accept_registry_sub(&conn, "");
+                let snap = recv_req(&conn);
+                assert_eq!(snap.op, "snapshot");
+                drop(conn);
+            }
+            let d1 = times[1].duration_since(times[0]);
+            let d2 = times[2].duration_since(times[1]);
+            assert!(d2 > d1, "expected backoff growth: d1={d1:?}, d2={d2:?}");
+            assert!(d2 >= Duration::from_millis(180), "d2 too short: {d2:?}");
+        });
+        let (utx, urx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(16);
+        let worker = std::thread::spawn(move || {
+            run(
+                &sock,
+                Duration::from_secs(600),
+                Some(test_uid()),
+                rx,
+                move |u| {
+                    let _ = utx.send(u);
+                },
+            );
+        });
+        server.join().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut unavail_count = 0;
+        while unavail_count < 3 {
+            let remaining = deadline
+                .checked_duration_since(Instant::now())
+                .expect("timed out waiting for 3 Unavailable updates");
+            if matches!(urx.recv_timeout(remaining).unwrap(), Update::Unavailable) {
+                unavail_count += 1;
+            }
+        }
+        assert!(unavail_count >= 3, "unavail_count={unavail_count}");
+        drop(tx);
+        worker.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn registry_subscribe_transport_error_backs_off() {
+        let (dir, sock) = temp_sock("reg-backoff");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let server = std::thread::spawn(move || {
+            let mut times = Vec::new();
+            for _ in 0..3 {
+                let (conn, _) = listener.accept().unwrap();
+                times.push(Instant::now());
+                accept_hello(&conn);
+                let req = recv_req(&conn);
+                assert_eq!(req.to.as_deref(), Some(REGISTRY));
+                assert_eq!(req.op, "subscribe");
+                drop(conn);
+            }
+            let d1 = times[1].duration_since(times[0]);
+            let d2 = times[2].duration_since(times[1]);
+            assert!(d2 > d1, "expected backoff growth: d1={d1:?}, d2={d2:?}");
+            assert!(d2 >= Duration::from_millis(180), "d2 too short: {d2:?}");
+        });
+        let (utx, urx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(16);
+        let worker = std::thread::spawn(move || {
+            run(
+                &sock,
+                Duration::from_secs(600),
+                Some(test_uid()),
+                rx,
+                move |u| {
+                    let _ = utx.send(u);
+                },
+            );
+        });
+        server.join().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut unavail_count = 0;
+        while unavail_count < 3 {
+            let remaining = deadline
+                .checked_duration_since(Instant::now())
+                .expect("timed out waiting for 3 Unavailable updates");
+            if matches!(urx.recv_timeout(remaining).unwrap(), Update::Unavailable) {
+                unavail_count += 1;
+            }
+        }
+        assert!(unavail_count >= 3, "unavail_count={unavail_count}");
+        drop(tx);
+        worker.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn stale_events_after_apps_changed_do_not_resnapshot_or_disconnect() {
+        let (dir, sock) = temp_sock("stale-events");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let server = std::thread::spawn(move || {
+            let (conn, _) = listener.accept().unwrap();
+            accept_hello(&conn);
+            accept_registry_sub(&conn, "");
+            accept_snapshot_and_sub(&conn, 7, 0);
+            send_app_event(&conn, 7, 1, json!({"type": "apps_changed"}));
+            send_app_event(
+                &conn,
+                7,
+                2,
+                json!({"type": "started", "id": "com.albox.app.first"}),
+            );
+            send_app_event(
+                &conn,
+                7,
+                3,
+                json!({"type": "stopped", "id": "com.albox.app.first"}),
+            );
+            send_app_event(
+                &conn,
+                7,
+                4,
+                json!({"type": "started", "id": "com.albox.app.first"}),
+            );
+            accept_snapshot_and_sub(&conn, 7, 4);
+            // Send one more command to prove session stayed open with no extra snapshot.
+            let launch = recv_req(&conn);
+            assert_eq!(launch.op, "launch");
+            reply_msg(&conn, &launch, json!({"id": "com.albox.app.first"}));
+        });
+        let (utx, urx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(16);
+        let worker = std::thread::spawn(move || {
+            run(
+                &sock,
+                Duration::from_secs(600),
+                Some(test_uid()),
+                rx,
+                move |u| {
+                    let _ = utx.send(u);
+                },
+            );
+        });
+        let mut snapshots = 0;
+        while snapshots < 2 {
+            match urx.recv_timeout(Duration::from_secs(3)).unwrap() {
+                Update::Snapshot { .. } => snapshots += 1,
+                Update::Unavailable => panic!("unexpected Unavailable"),
+                _ => {}
+            }
+        }
+        tx.send(Command {
+            op: Operation::Launch,
+            id: "com.albox.app.first".into(),
+        })
+        .unwrap();
+        loop {
+            match urx.recv_timeout(Duration::from_secs(3)).unwrap() {
+                Update::Result { ok: true, .. } => break,
+                Update::Snapshot { .. } => panic!("unexpected extra snapshot"),
+                Update::Unavailable => panic!("unexpected Unavailable"),
+                _ => {}
+            }
+        }
+        server.join().unwrap();
+        drop(tx);
+        worker.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn target_unavailable_breaks_connected_and_refused_stays_connected() {
+        let (dir, sock) = temp_sock("target-unavail");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let broker_id = albox_ipc::broker::BROKER_ID;
+        let server = std::thread::spawn(move || {
+            let (conn1, _) = listener.accept().unwrap();
+            accept_hello(&conn1);
+            accept_registry_sub(&conn1, "");
+            accept_snapshot_and_sub(&conn1, 7, 0);
+            let r1 = recv_req(&conn1);
+            assert_eq!(r1.op, "launch");
+            error_msg(&conn1, &r1, broker_id, "refused");
+            let r2 = recv_req(&conn1);
+            assert_eq!(r2.op, "activate");
+            error_msg(&conn1, &r2, broker_id, "target_unavailable");
+            drop(conn1);
+
+            let (conn2, _) = listener.accept().unwrap();
+            accept_hello(&conn2);
+            accept_registry_sub(&conn2, "");
+            accept_snapshot_and_sub(&conn2, 7, 1);
+        });
+        let (utx, urx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(16);
+        let worker = std::thread::spawn(move || {
+            run(
+                &sock,
+                Duration::from_secs(600),
+                Some(test_uid()),
+                rx,
+                move |u| {
+                    let _ = utx.send(u);
+                },
+            );
+        });
+        while !matches!(
+            urx.recv_timeout(Duration::from_secs(3)).unwrap(),
+            Update::Snapshot { .. }
+        ) {}
+        tx.send(Command {
+            op: Operation::Launch,
+            id: "com.albox.app.first".into(),
+        })
+        .unwrap();
+        let mut saw_refused = false;
+        while !saw_refused {
+            match urx.recv_timeout(Duration::from_secs(3)).unwrap() {
+                Update::Result {
+                    op: Operation::Launch,
+                    ok: false,
+                    ..
+                } => saw_refused = true,
+                Update::Unavailable => panic!("refused must not disconnect"),
+                _ => {}
+            }
+        }
+        tx.send(Command {
+            op: Operation::Activate,
+            id: "com.albox.app.first".into(),
+        })
+        .unwrap();
+        let mut saw_unavail_first = false;
+        let mut saw_activate_fail = false;
+        while !saw_activate_fail {
+            match urx.recv_timeout(Duration::from_secs(3)).unwrap() {
+                Update::Unavailable => saw_unavail_first = true,
+                Update::Result {
+                    op: Operation::Activate,
+                    ok: false,
+                    ..
+                } => {
+                    assert!(
+                        saw_unavail_first,
+                        "Unavailable must precede Result on target_unavailable"
+                    );
+                    saw_activate_fail = true;
+                }
+                _ => {}
+            }
+        }
+        while !matches!(
+            urx.recv_timeout(Duration::from_secs(3)).unwrap(),
+            Update::Snapshot { .. }
+        ) {}
+        server.join().unwrap();
+        drop(tx);
+        worker.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn multiple_queued_commands_drain_in_order() {
+        let (dir, sock) = temp_sock("fifo-drain");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let server = std::thread::spawn(move || {
+            let (conn, _) = listener.accept().unwrap();
+            accept_hello(&conn);
+            accept_registry_sub(&conn, "");
+            accept_snapshot_and_sub(&conn, 7, 0);
+            let r1 = recv_req(&conn);
+            assert_eq!(r1.op, "activate");
+            assert_eq!(r1.payload["id"], "com.albox.app.first");
+            reply_msg(&conn, &r1, json!({"id": "com.albox.app.first"}));
+            let r2 = recv_req(&conn);
+            assert_eq!(r2.op, "stop");
+            assert_eq!(r2.payload["id"], "com.albox.app.second");
+            reply_msg(&conn, &r2, json!({"id": "com.albox.app.second"}));
+        });
+        let (utx, urx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(16);
+        let worker = std::thread::spawn(move || {
+            run(
+                &sock,
+                Duration::from_secs(600),
+                Some(test_uid()),
+                rx,
+                move |u| {
+                    let _ = utx.send(u);
+                },
+            );
+        });
+        while !matches!(
+            urx.recv_timeout(Duration::from_secs(3)).unwrap(),
+            Update::Snapshot { .. }
+        ) {}
+        tx.send(Command {
+            op: Operation::Activate,
+            id: "com.albox.app.first".into(),
+        })
+        .unwrap();
+        tx.send(Command {
+            op: Operation::Stop,
+            id: "com.albox.app.second".into(),
+        })
+        .unwrap();
+        let mut results = Vec::new();
+        while results.len() < 2 {
+            if let Update::Result { op, id, ok } = urx.recv_timeout(Duration::from_secs(3)).unwrap()
+            {
+                assert!(ok);
+                results.push((op, id));
+            }
+        }
+        assert_eq!(
+            results,
+            vec![
+                (Operation::Activate, "com.albox.app.first".into()),
+                (Operation::Stop, "com.albox.app.second".into()),
+            ]
+        );
+        server.join().unwrap();
+        drop(tx);
+        worker.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn short_flap_keeps_grown_backoff() {
+        let (dir, sock) = temp_sock("short-flap");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let server = std::thread::spawn(move || {
+            let mut times = Vec::new();
+            for _ in 0..3 {
+                let (conn, _) = listener.accept().unwrap();
+                times.push(Instant::now());
+                accept_hello(&conn);
+                accept_registry_sub(&conn, "");
+                accept_snapshot_and_sub(&conn, 7, 0);
+                drop(conn);
+            }
+            let d1 = times[1].duration_since(times[0]);
+            let d2 = times[2].duration_since(times[1]);
+            assert!(d2 > d1, "expected grown backoff: d1={d1:?}, d2={d2:?}");
+            assert!(d2 >= Duration::from_millis(180), "d2 too short: {d2:?}");
+        });
+        let (utx, _urx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(16);
+        let worker = std::thread::spawn(move || {
+            run(
+                &sock,
+                Duration::from_secs(600),
+                Some(test_uid()),
+                rx,
+                move |u| {
+                    let _ = utx.send(u);
+                },
+            );
+        });
+        server.join().unwrap();
+        drop(tx);
+        worker.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn backoff_resets_after_healthy_session_and_caps_at_max() {
+        assert_eq!(next_backoff(INITIAL_BACKOFF), Duration::from_millis(200));
+        assert_eq!(next_backoff(Duration::from_millis(1500)), MAX_BACKOFF);
+        assert_eq!(next_backoff(MAX_BACKOFF), MAX_BACKOFF);
+        assert_eq!(
+            reset_backoff_if_healthy(MAX_BACKOFF, BACKOFF_RESET_AFTER - Duration::from_millis(1)),
+            MAX_BACKOFF
+        );
+        assert_eq!(
+            reset_backoff_if_healthy(MAX_BACKOFF, BACKOFF_RESET_AFTER),
+            INITIAL_BACKOFF
+        );
     }
 }
