@@ -279,7 +279,7 @@ fn fake_broker_controls_failure_reconnect_and_gap() {
         std::thread::sleep(Duration::from_millis(250));
     });
     let (tx, rx) = mpsc::channel();
-    let commands = dispatcher::spawn(socket, move |u| {
+    let commands = dispatcher::spawn(socket, Some(unsafe { libc::geteuid() }), move |u| {
         tx.send(u).unwrap();
     });
     assert_eq!(favorites(&rx), ("com.albox.app.first".into(), true));
@@ -482,7 +482,7 @@ fn launcher(
         std::fs::remove_dir_all(dir).unwrap();
     });
     let (tx, rx) = mpsc::channel();
-    let commands = dispatcher::spawn(socket, move |u| {
+    let commands = dispatcher::spawn(socket, Some(unsafe { libc::geteuid() }), move |u| {
         let _ = tx.send(u);
     });
     (commands, rx, server)
@@ -690,9 +690,10 @@ fn checked(
         std::fs::remove_dir_all(dir).unwrap();
     });
     let (tx, rx) = mpsc::channel();
-    let commands = dispatcher::spawn_with_check(socket, check, move |u| {
-        let _ = tx.send(u);
-    });
+    let commands =
+        dispatcher::spawn_with_check(socket, check, Some(unsafe { libc::geteuid() }), move |u| {
+            let _ = tx.send(u);
+        });
     (commands, rx, server)
 }
 const NEVER: Duration = Duration::from_secs(600);
@@ -1035,9 +1036,10 @@ fn a_count_stored_before_a_lost_connection_is_not_added_twice() {
         std::fs::remove_dir_all(dir).unwrap();
     });
     let (tx, rx) = mpsc::channel();
-    let commands = dispatcher::spawn_with_check(socket, NEVER, move |u| {
-        let _ = tx.send(u);
-    });
+    let commands =
+        dispatcher::spawn_with_check(socket, NEVER, Some(unsafe { libc::geteuid() }), move |u| {
+            let _ = tx.send(u);
+        });
     launch_first(&rx, &commands);
     server.join().unwrap();
 }
@@ -1074,4 +1076,52 @@ fn a_late_count_and_a_refused_one_are_not_added_twice() {
     std::thread::sleep(Duration::from_millis(900));
     pick(&commands, Operation::Launch, FIRST);
     server.join().unwrap();
+}
+
+#[test]
+fn wrong_broker_uid_reports_unavailable_without_hello() {
+    let dir = std::env::temp_dir().join(format!("albox-baduid-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let socket = dir.join("broker.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let server = std::thread::spawn(move || {
+        let (sock, _) = listener.accept().unwrap();
+        let hello = recv_message(
+            &sock,
+            MAX_REQUEST_LEN,
+            Deadline::after(Duration::from_millis(500)),
+        );
+        assert!(hello.is_err(), "hello sent despite wrong broker uid");
+        drop(sock);
+        drop(listener);
+        std::fs::remove_dir_all(dir).unwrap();
+    });
+    let (tx, rx) = mpsc::channel();
+    let wrong_uid = unsafe { libc::geteuid() }.wrapping_add(1);
+    let _commands = dispatcher::spawn_with_check(socket, NEVER, Some(wrong_uid), move |u| {
+        let _ = tx.send(u);
+    });
+    assert!(matches!(next(&rx), Update::Unavailable));
+    server.join().unwrap();
+}
+
+#[test]
+fn without_a_broker_uid_file_the_broker_is_not_contacted() {
+    let dir = std::env::temp_dir().join(format!("albox-nouidfile-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let socket = dir.join("broker.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let _commands = dispatcher::spawn_with_check(socket, NEVER, None, move |u| {
+        let _ = tx.send(u);
+    });
+    assert!(matches!(next(&rx), Update::Unavailable));
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    std::fs::remove_dir_all(dir).unwrap();
 }

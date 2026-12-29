@@ -2,6 +2,7 @@
 use crate::debug::debug_emit;
 use crate::model::{catalog_tiles, valid_id, Tile};
 use crate::quick_access::{Config, DEFAULT_ORDER_TEXT};
+use albox_ipc::broker::{read_broker_uid, BROKER_UID_FILE};
 use albox_ipc::{BusClient, Cursor, Event, Kind, Message};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -544,33 +545,47 @@ fn event(
     Ok(())
 }
 
-pub fn spawn(path: PathBuf, notify: impl Fn(Update) + Send + 'static) -> SyncSender<Command> {
-    spawn_with_check(path, REGISTRY_CHECK, notify)
+pub fn spawn(
+    path: PathBuf,
+    expected_uid: Option<u32>,
+    notify: impl Fn(Update) + Send + 'static,
+) -> SyncSender<Command> {
+    spawn_with_check(path, REGISTRY_CHECK, expected_uid, notify)
 }
 /// `spawn` with another registry check interval, for tests.
 pub fn spawn_with_check(
     path: PathBuf,
     check: Duration,
+    expected_uid: Option<u32>,
     notify: impl Fn(Update) + Send + 'static,
 ) -> SyncSender<Command> {
     let (tx, rx) = mpsc::sync_channel(16);
-    std::thread::spawn(move || run(&path, check, rx, notify));
+    std::thread::spawn(move || run(&path, check, expected_uid, rx, notify));
     tx
 }
-fn run(path: &Path, check: Duration, rx: Receiver<Command>, notify: impl Fn(Update)) {
+fn run(
+    path: &Path,
+    check: Duration,
+    expected_uid: Option<u32>,
+    rx: Receiver<Command>,
+    notify: impl Fn(Update),
+) {
     let mut backoff = Duration::from_millis(100);
     // Kept across reconnects, for a registry that does not answer.
     let mut registry = Registry::new(check);
     let mut shown = Prefs::default();
     loop {
-        let mut bus = match BusClient::connect(path, LAUNCHER, Duration::from_millis(250)) {
-            Ok(bus) => bus,
-            Err(_) => {
-                notify(Update::Unavailable);
-                std::thread::sleep(backoff);
-                backoff = (backoff * 2).min(Duration::from_secs(2));
-                continue;
-            }
+        let connected = expected_uid
+            .map_or_else(|| read_broker_uid(BROKER_UID_FILE, 0), Ok)
+            .ok()
+            .and_then(|uid| {
+                BusClient::connect(path, LAUNCHER, Duration::from_millis(250), uid).ok()
+            });
+        let Some(mut bus) = connected else {
+            notify(Update::Unavailable);
+            std::thread::sleep(backoff);
+            backoff = (backoff * 2).min(Duration::from_secs(2));
+            continue;
         };
         // Before the snapshot, so that Quick access never reorders under the first focus.
         registry.connected();

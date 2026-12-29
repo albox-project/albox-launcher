@@ -17,7 +17,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let (updates, receiver) = std::sync::mpsc::sync_channel(64);
     let receiver = Arc::new(Mutex::new(receiver));
     let scheduled = Arc::new(AtomicBool::new(false));
-    let commands = dispatcher::spawn("/run/albox/ipc-broker.sock".into(), move |update| {
+    let commands = dispatcher::spawn("/run/albox/ipc-broker.sock".into(), None, move |update| {
         controller::deliver_update(&updates, &receiver, &scheduled, &weak, update);
     });
     let handles = controller::wire_window(&window, commands);
