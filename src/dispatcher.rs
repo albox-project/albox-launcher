@@ -3,7 +3,7 @@ use crate::debug::debug_emit;
 use crate::model::{catalog_tiles, valid_id, Tile};
 use crate::quick_access::{Config, DEFAULT_ORDER_TEXT};
 use albox_ipc::broker::{read_broker_uid, BROKER_UID_FILE};
-use albox_ipc::{BusClient, Cursor, Event, Kind, Message};
+use albox_ipc::{ConnectState, Cursor, Event, Kind, Message, ReconnectPolicy, ReconnectingBus};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -43,6 +43,15 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(3);
 const INITIAL_BACKOFF: Duration = Duration::from_millis(100);
 const MAX_BACKOFF: Duration = Duration::from_secs(2);
 const BACKOFF_RESET_AFTER: Duration = Duration::from_secs(5);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
+
+fn reconnect_policy() -> ReconnectPolicy {
+    ReconnectPolicy {
+        initial_delay: INITIAL_BACKOFF,
+        max_delay: MAX_BACKOFF,
+        connect_timeout: CONNECT_TIMEOUT,
+    }
+}
 
 fn is_favorite_op(op: Operation) -> bool {
     matches!(op, Operation::AddFavorite | Operation::RemoveFavorite)
@@ -423,7 +432,7 @@ impl Registry {
 
     /// Subscribe, or subscribe again: the reply holds every current value.
     /// `Ok(false)`: the registry gave no answer. `Err`: the connection is gone.
-    fn subscribe(&mut self, bus: &mut BusClient) -> Result<bool, ()> {
+    fn subscribe(&mut self, bus: &mut ReconnectingBus) -> Result<bool, ()> {
         self.next_check = Instant::now() + self.check;
         let code = match bus.request(REGISTRY, "subscribe", json!({"keys":PREF_KEYS}), TIMEOUT) {
             Ok(reply) => {
@@ -460,7 +469,7 @@ impl Registry {
     }
 
     /// Write every value with changes the registry has not accepted.
-    fn save(&mut self, bus: &mut BusClient) -> Result<(), ()> {
+    fn save(&mut self, bus: &mut ReconnectingBus) -> Result<(), ()> {
         if self
             .owned()
             .iter()
@@ -532,14 +541,14 @@ fn publish(
 }
 
 /// Save what is open; `Some` when favourites were among it.
-fn flush(registry: &mut Registry, bus: &mut BusClient) -> (Option<bool>, Result<(), ()>) {
+fn flush(registry: &mut Registry, bus: &mut ReconnectingBus) -> (Option<bool>, Result<(), ()>) {
     let open = !registry.favorites.pending.is_empty();
     let result = registry.save(bus);
     (open.then(|| registry.favorites_saved()), result)
 }
 
 fn snapshot(
-    bus: &mut BusClient,
+    bus: &mut ReconnectingBus,
     notify: &mut impl FnMut(Update),
 ) -> Result<(Cursor, HashSet<String>), String> {
     let data = bus
@@ -636,160 +645,188 @@ fn run(
     rx: Receiver<Command>,
     notify: impl Fn(Update),
 ) {
-    let mut backoff = INITIAL_BACKOFF;
+    let policy = reconnect_policy();
+    let mut bus: Option<ReconnectingBus> = None;
+    let mut uid_attempts: usize = 0;
+    let mut session_backoff = INITIAL_BACKOFF;
     let mut pending_favs: VecDeque<Command> = VecDeque::new();
     // Kept across reconnects, for a registry that does not answer.
     let mut registry = Registry::new(check);
     let mut shown = Prefs::default();
     loop {
-        let connected = expected_uid
-            .map_or_else(|| read_broker_uid(BROKER_UID_FILE, 0), Ok)
-            .ok()
-            .and_then(|uid| {
-                BusClient::connect(path, LAUNCHER, Duration::from_millis(250), uid).ok()
-            });
-        let Some(mut bus) = connected else {
-            notify(Update::Unavailable);
-            if !wait_backoff(&rx, backoff, &mut pending_favs, &notify) {
-                return;
+        let uid = match expected_uid.map_or_else(|| read_broker_uid(BROKER_UID_FILE, 0), Ok) {
+            Ok(uid) => {
+                uid_attempts = 0;
+                uid
             }
-            backoff = next_backoff(backoff);
-            continue;
-        };
-        // Before the snapshot, so that Quick access never reorders under the first focus.
-        registry.connected();
-        let Ok(subscribed) = registry.subscribe(&mut bus) else {
-            notify(Update::Unavailable);
-            if !wait_backoff(&rx, backoff, &mut pending_favs, &notify) {
-                return;
-            }
-            backoff = next_backoff(backoff);
-            continue;
-        };
-        let saved = registry.favorites_saved();
-        publish(&registry, &mut shown, Some(saved), &notify);
-        let (mut position, mut running) = match snapshot(&mut bus, &mut |u| notify(u)) {
-            Ok(snapshot) => snapshot,
             Err(_) => {
+                bus = None;
                 notify(Update::Unavailable);
-                if !wait_backoff(&rx, backoff, &mut pending_favs, &notify) {
+                if !wait_backoff(
+                    &rx,
+                    policy.delay_for_attempt(uid_attempts),
+                    &mut pending_favs,
+                    &notify,
+                ) {
                     return;
                 }
-                backoff = next_backoff(backoff);
+                uid_attempts = uid_attempts.saturating_add(1);
                 continue;
             }
         };
-        let connected_at = Instant::now();
-        // Changes cut off by the last connection go out now, after the app list:
-        // a write that drops the connection must not keep the list away. A lost
-        // connection shows in the loop below.
-        if subscribed {
-            let (saved, _) = flush(&mut registry, &mut bus);
-            publish(&registry, &mut shown, saved, &notify);
+        if !matches!(bus.as_ref(), Some(b) if b.expected_uid() == uid) {
+            bus = Some(ReconnectingBus::new(path, LAUNCHER, uid, policy));
         }
-        'connected: loop {
-            if Instant::now() >= registry.next_check {
-                match registry.subscribe(&mut bus) {
-                    Ok(true) => {
-                        let (saved, sent) = flush(&mut registry, &mut bus);
-                        publish(&registry, &mut shown, saved, &notify);
+        let bus = bus.as_mut().expect("bus initialized");
+        match bus.ensure_connected() {
+            Ok(
+                ConnectState::Connected
+                | ConnectState::Reconnected
+                | ConnectState::AlreadyConnected,
+            ) => {}
+            Ok(ConnectState::Backoff(rem)) => {
+                if !wait_backoff(&rx, rem, &mut pending_favs, &notify) {
+                    return;
+                }
+                continue;
+            }
+            Err(_) => {
+                let delay = bus.retry_after().unwrap_or(policy.max_delay);
+                notify(Update::Unavailable);
+                if !wait_backoff(&rx, delay, &mut pending_favs, &notify) {
+                    return;
+                }
+                continue;
+            }
+        }
+        let mut connected_at: Option<Instant> = None;
+        'session: {
+            // Before the snapshot, so that Quick access never reorders under the first focus.
+            registry.connected();
+            let Ok(subscribed) = registry.subscribe(bus) else {
+                break 'session;
+            };
+            let saved = registry.favorites_saved();
+            publish(&registry, &mut shown, Some(saved), &notify);
+            let Ok((mut position, mut running)) = snapshot(bus, &mut |u| notify(u)) else {
+                break 'session;
+            };
+            connected_at = Some(Instant::now());
+            // Changes cut off by the last connection go out now, after the app list:
+            // a write that drops the connection must not keep the list away. A lost
+            // connection shows in the loop below.
+            if subscribed {
+                let (saved, _) = flush(&mut registry, bus);
+                publish(&registry, &mut shown, saved, &notify);
+            }
+            'connected: loop {
+                if Instant::now() >= registry.next_check {
+                    match registry.subscribe(bus) {
+                        Ok(true) => {
+                            let (saved, sent) = flush(&mut registry, bus);
+                            publish(&registry, &mut shown, saved, &notify);
+                            if sent.is_err() {
+                                break 'connected;
+                            }
+                        }
+                        Ok(false) => {}
+                        Err(()) => break 'connected,
+                    }
+                }
+                loop {
+                    let cmd = if let Some(fav) = pending_favs.pop_front() {
+                        fav
+                    } else {
+                        match rx.try_recv() {
+                            Ok(cmd) => cmd,
+                            Err(TryRecvError::Disconnected) => return,
+                            Err(TryRecvError::Empty) => break,
+                        }
+                    };
+                    if is_favorite_op(cmd.op) {
+                        registry
+                            .favorites
+                            .change(cmd.op == Operation::AddFavorite, &cmd.id);
+                        let sent = registry.save(bus);
+                        let saved = sent.is_ok() && registry.favorites_saved();
+                        publish(&registry, &mut shown, Some(saved), &notify);
                         if sent.is_err() {
                             break 'connected;
                         }
-                    }
-                    Ok(false) => {}
-                    Err(()) => break 'connected,
-                }
-            }
-            loop {
-                let cmd = if let Some(fav) = pending_favs.pop_front() {
-                    fav
-                } else {
-                    match rx.try_recv() {
-                        Ok(cmd) => cmd,
-                        Err(TryRecvError::Disconnected) => return,
-                        Err(TryRecvError::Empty) => break,
-                    }
-                };
-                if is_favorite_op(cmd.op) {
-                    registry
-                        .favorites
-                        .change(cmd.op == Operation::AddFavorite, &cmd.id);
-                    let sent = registry.save(&mut bus);
-                    let saved = sent.is_ok() && registry.favorites_saved();
-                    publish(&registry, &mut shown, Some(saved), &notify);
-                    if sent.is_err() {
-                        break 'connected;
-                    }
-                } else {
-                    let result = bus.request(
-                        DISPATCHER,
-                        cmd.op.as_str(),
-                        json!({"id":cmd.id}),
-                        op_timeout(cmd.op),
-                    );
-                    let fatal = matches!(
-                        &result,
-                        Err(albox_ipc::Error::Remote { code, .. }) if code == "target_unavailable"
-                    ) || (result.is_err()
-                        && !matches!(&result, Err(albox_ipc::Error::Remote { .. })));
-                    let ok = result
-                        .as_ref()
-                        .is_ok_and(|reply| reply.payload["id"] == cmd.id);
-                    let launched = ok && cmd.op == Operation::Launch;
-                    if launched {
-                        registry.recent.change(true, &cmd.id);
-                        registry.frequent.change(true, &cmd.id);
-                    }
-                    if fatal {
-                        notify(Update::Unavailable);
+                    } else {
+                        let result = bus.request(
+                            DISPATCHER,
+                            cmd.op.as_str(),
+                            json!({"id":cmd.id}),
+                            op_timeout(cmd.op),
+                        );
+                        let fatal = matches!(
+                            &result,
+                            Err(albox_ipc::Error::Remote { code, .. }) if code == "target_unavailable"
+                        ) || (result.is_err()
+                            && !matches!(&result, Err(albox_ipc::Error::Remote { .. })));
+                        let ok = result
+                            .as_ref()
+                            .is_ok_and(|reply| reply.payload["id"] == cmd.id);
+                        let launched = ok && cmd.op == Operation::Launch;
+                        if launched {
+                            registry.recent.change(true, &cmd.id);
+                            registry.frequent.change(true, &cmd.id);
+                        }
+                        if fatal {
+                            notify(Update::Unavailable);
+                            notify(Update::Result {
+                                op: cmd.op,
+                                id: cmd.id,
+                                ok: false,
+                            });
+                            break 'connected;
+                        }
                         notify(Update::Result {
                             op: cmd.op,
                             id: cmd.id,
-                            ok: false,
+                            ok,
                         });
-                        break 'connected;
-                    }
-                    notify(Update::Result {
-                        op: cmd.op,
-                        id: cmd.id,
-                        ok,
-                    });
-                    if launched {
-                        let (saved, sent) = flush(&mut registry, &mut bus);
-                        publish(&registry, &mut shown, saved, &notify);
-                        if sent.is_err() {
-                            break 'connected;
-                        }
-                    }
-                }
-            }
-            match bus.recv(Duration::from_millis(40)) {
-                Ok(message) if message.from.as_deref() == Some(REGISTRY) => {
-                    registry.event(&message);
-                    publish(&registry, &mut shown, None, &notify);
-                }
-                Ok(message) => {
-                    if event(message, &mut position, &mut running, &mut |u| notify(u)).is_err() {
-                        match snapshot(&mut bus, &mut |u| notify(u)) {
-                            Ok((next, next_running)) => {
-                                position = next;
-                                running = next_running;
+                        if launched {
+                            let (saved, sent) = flush(&mut registry, bus);
+                            publish(&registry, &mut shown, saved, &notify);
+                            if sent.is_err() {
+                                break 'connected;
                             }
-                            Err(_) => break 'connected,
                         }
                     }
                 }
-                Err(albox_ipc::Error::Timeout) => {}
-                Err(_) => break 'connected,
+                match bus.recv(Duration::from_millis(40)) {
+                    Ok((_gen, message)) if message.from.as_deref() == Some(REGISTRY) => {
+                        registry.event(&message);
+                        publish(&registry, &mut shown, None, &notify);
+                    }
+                    Ok((_gen, message)) => {
+                        if event(message, &mut position, &mut running, &mut |u| notify(u)).is_err()
+                        {
+                            match snapshot(bus, &mut |u| notify(u)) {
+                                Ok((next, next_running)) => {
+                                    position = next;
+                                    running = next_running;
+                                }
+                                Err(_) => break 'connected,
+                            }
+                        }
+                    }
+                    Err(albox_ipc::Error::Timeout) => {}
+                    Err(_) => break 'connected,
+                }
             }
         }
+        bus.disconnect();
         notify(Update::Unavailable);
-        backoff = reset_backoff_if_healthy(backoff, connected_at.elapsed());
-        if !wait_backoff(&rx, backoff, &mut pending_favs, &notify) {
+        if let Some(since) = connected_at {
+            session_backoff = reset_backoff_if_healthy(session_backoff, since.elapsed());
+        }
+        if !wait_backoff(&rx, session_backoff, &mut pending_favs, &notify) {
             return;
         }
-        backoff = next_backoff(backoff);
+        session_backoff = next_backoff(session_backoff);
     }
 }
 #[cfg(test)]
@@ -1446,6 +1483,116 @@ mod tests {
             );
         });
         server.join().unwrap();
+        drop(tx);
+        worker.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn connect_hello_failure_backs_off() {
+        let (dir, sock) = temp_sock("hello-backoff");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let server = std::thread::spawn(move || {
+            let mut times = Vec::new();
+            for _ in 0..3 {
+                let (conn, _) = listener.accept().unwrap();
+                times.push(Instant::now());
+                let req = recv_req(&conn);
+                assert_eq!(req.op, "hello");
+                drop(conn);
+            }
+            let d1 = times[1].duration_since(times[0]);
+            let d2 = times[2].duration_since(times[1]);
+            assert!(d2 > d1, "expected grown backoff: d1={d1:?}, d2={d2:?}");
+            assert!(d2 >= Duration::from_millis(180), "d2 too short: {d2:?}");
+        });
+        let (utx, urx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(16);
+        let worker = std::thread::spawn(move || {
+            run(
+                &sock,
+                Duration::from_secs(600),
+                Some(test_uid()),
+                rx,
+                move |u| {
+                    let _ = utx.send(u);
+                },
+            );
+        });
+        let mut unavailable = 0;
+        while unavailable < 3 {
+            if matches!(
+                urx.recv_timeout(Duration::from_secs(3)).unwrap(),
+                Update::Unavailable
+            ) {
+                unavailable += 1;
+            }
+        }
+        server.join().unwrap();
+        drop(tx);
+        worker.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn fatal_connect_waits_max_delay() {
+        let (dir, sock) = temp_sock("fatal-connect-wait");
+        let _listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let (utx, urx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(16);
+        let wrong_uid = test_uid().wrapping_add(1);
+        let worker = std::thread::spawn(move || {
+            run(
+                &sock,
+                Duration::from_secs(600),
+                Some(wrong_uid),
+                rx,
+                move |u| {
+                    let _ = utx.send(u);
+                },
+            );
+        });
+        let deadline = Instant::now() + Duration::from_millis(500);
+        let mut unavailable = 0;
+        while let Some(rem) = deadline.checked_duration_since(Instant::now()) {
+            match urx.recv_timeout(rem) {
+                Ok(Update::Unavailable) => unavailable += 1,
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        assert!(
+            unavailable <= 1,
+            "expected fatal connect to wait max_delay, got {unavailable} Unavailable in 500ms"
+        );
+        drop(tx);
+        worker.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn missing_uid_file_backs_off() {
+        let (dir, sock) = temp_sock("missing-uid-backoff");
+        let (utx, urx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(16);
+        let worker = std::thread::spawn(move || {
+            run(&sock, Duration::from_secs(600), None, rx, move |u| {
+                let _ = utx.send(u);
+            });
+        });
+        let deadline = Instant::now() + Duration::from_millis(500);
+        let mut unavailable = 0;
+        while let Some(rem) = deadline.checked_duration_since(Instant::now()) {
+            match urx.recv_timeout(rem) {
+                Ok(Update::Unavailable) => unavailable += 1,
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        assert!(
+            (1..=4).contains(&unavailable),
+            "expected missing-uid polling to back off, got {unavailable} Unavailable in 500ms"
+        );
         drop(tx);
         worker.join().unwrap();
         let _ = std::fs::remove_dir_all(dir);
