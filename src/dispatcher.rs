@@ -1839,7 +1839,10 @@ mod tests {
         }
         assert_eq!(snapshots, 1, "expected only initial snapshot");
         assert_eq!(unavailable, 0, "expected no unavailable updates");
-        assert!(activate_ok, "expected activate to succeed on same connection");
+        assert!(
+            activate_ok,
+            "expected activate to succeed on same connection"
+        );
         let _ = done_tx.send(());
         server.join().unwrap();
         drop(tx);
@@ -1948,7 +1951,10 @@ mod tests {
         }
         assert_eq!(snapshots, 2, "expected initial snapshot + 1 gap snapshot");
         assert_eq!(unavailable, 0, "expected no unavailable updates");
-        assert!(saw_started, "expected com.albox.app.first started in epoch 8");
+        assert!(
+            saw_started,
+            "expected com.albox.app.first started in epoch 8"
+        );
         assert!(saw_exited, "expected com.albox.app.first exited in epoch 8");
         let _ = done_tx.send(());
         server.join().unwrap();
