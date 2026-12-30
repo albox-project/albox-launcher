@@ -123,7 +123,9 @@ is one picked in the launcher that the dispatcher accepted.
 
 The launcher subscribes to all seven keys and applies a change at once. A registry
 restart is not announced, so it subscribes again every 10 s (`REGISTRY_CHECK` in
-`src/dispatcher.rs`). A favourite or a launch the registry did not accept is kept
+`src/dispatcher.rs`). It also sends `subscribe` with its current cursor to the
+dispatcher every 10 s (`DISPATCHER_CHECK` in `src/dispatcher.rs`) and takes a new
+snapshot only on `gap`. A favourite or a launch the registry did not accept is kept
 and written after the next read, and lasts only while the launcher runs.
 
 ## Assets

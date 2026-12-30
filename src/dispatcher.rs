@@ -33,6 +33,9 @@ const PREF_KEYS: [&str; 7] = [
 /// A registry restart forgets the subscription and tells no one, so subscribe
 /// again this often.
 const REGISTRY_CHECK: Duration = Duration::from_secs(10);
+/// A dispatcher restart drops the subscription and tells no one, so refresh
+/// `subscribe` with our cursor this often and re-snapshot only on `gap`.
+const DISPATCHER_CHECK: Duration = Duration::from_secs(10);
 /// One stored value; a request frame holds 4 KiB.
 const VALUE_MAX: usize = 3072;
 const RECENT_MAX: usize = 16;
@@ -645,6 +648,16 @@ fn run(
     rx: Receiver<Command>,
     notify: impl Fn(Update),
 ) {
+    run_with_dispatcher_check(path, check, DISPATCHER_CHECK, expected_uid, rx, notify);
+}
+fn run_with_dispatcher_check(
+    path: &Path,
+    check: Duration,
+    dispatcher_check: Duration,
+    expected_uid: Option<u32>,
+    rx: Receiver<Command>,
+    notify: impl Fn(Update),
+) {
     let policy = reconnect_policy();
     let mut bus: Option<ReconnectingBus> = None;
     let mut uid_attempts: usize = 0;
@@ -711,6 +724,7 @@ fn run(
             let Ok((mut position, mut running)) = snapshot(bus, &mut |u| notify(u)) else {
                 break 'session;
             };
+            let mut next_dispatcher_check = Instant::now() + dispatcher_check;
             connected_at = Some(Instant::now());
             // Changes cut off by the last connection go out now, after the app list:
             // a write that drops the connection must not keep the list away. A lost
@@ -732,6 +746,34 @@ fn run(
                         Ok(false) => {}
                         Err(()) => break 'connected,
                     }
+                }
+                if Instant::now() >= next_dispatcher_check {
+                    match bus.request(
+                        DISPATCHER,
+                        "subscribe",
+                        json!({"epoch": position.epoch, "seq": position.seq}),
+                        TIMEOUT,
+                    ) {
+                        Ok(_) => {}
+                        Err(albox_ipc::Error::Remote { code, .. }) if code == "gap" => {
+                            if let Ok((next, next_running)) = snapshot(bus, &mut |u| notify(u)) {
+                                position = next;
+                                running = next_running;
+                            }
+                        }
+                        Err(e) => {
+                            let code = match &e {
+                                albox_ipc::Error::Remote { code, .. } => code.as_str(),
+                                albox_ipc::Error::Timeout => "timeout",
+                                _ => "transport",
+                            };
+                            debug_emit("LAUNCHER_ACTION", |fields| {
+                                fields.push_str(" op=dispatcher_subscribe result=failed code=");
+                                fields.push_str(code);
+                            });
+                        }
+                    }
+                    next_dispatcher_check = Instant::now() + dispatcher_check;
                 }
                 loop {
                     let cmd = if let Some(fav) = pending_favs.pop_front() {
@@ -808,6 +850,7 @@ fn run(
                                 Ok((next, next_running)) => {
                                     position = next;
                                     running = next_running;
+                                    next_dispatcher_check = Instant::now() + dispatcher_check;
                                 }
                                 Err(_) => break 'connected,
                             }
@@ -1611,5 +1654,306 @@ mod tests {
             reset_backoff_if_healthy(MAX_BACKOFF, BACKOFF_RESET_AFTER),
             INITIAL_BACKOFF
         );
+    }
+
+    #[test]
+    fn dispatcher_subscribe_tick_same_dispatcher_emits_no_snapshot() {
+        let (dir, sock) = temp_sock("disp-sub-same");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let (done_tx, done_rx) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (conn, _) = listener.accept().unwrap();
+            accept_hello(&conn);
+            accept_registry_sub(&conn, "");
+            accept_snapshot_and_sub(&conn, 7, 0);
+
+            let sub1 = recv_req(&conn);
+            assert_eq!(sub1.to.as_deref(), Some(DISPATCHER));
+            assert_eq!(sub1.op, "subscribe");
+            assert_eq!(sub1.payload, json!({"epoch": 7, "seq": 0}));
+            reply_msg(&conn, &sub1, json!({"cursor": {"epoch": 7, "seq": 0}}));
+
+            send_app_event(
+                &conn,
+                7,
+                1,
+                json!({"type": "started", "id": "com.albox.app.first"}),
+            );
+
+            let sub2 = recv_req(&conn);
+            assert_eq!(sub2.to.as_deref(), Some(DISPATCHER));
+            assert_eq!(sub2.op, "subscribe");
+            assert_eq!(sub2.payload, json!({"epoch": 7, "seq": 1}));
+            reply_msg(&conn, &sub2, json!({"cursor": {"epoch": 7, "seq": 1}}));
+
+            let _ = done_rx.recv_timeout(Duration::from_secs(3));
+        });
+        let (utx, urx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(16);
+        let worker = std::thread::spawn(move || {
+            run_with_dispatcher_check(
+                &sock,
+                Duration::from_secs(600),
+                Duration::from_millis(120),
+                Some(test_uid()),
+                rx,
+                move |u| {
+                    let _ = utx.send(u);
+                },
+            );
+        });
+
+        let mut snapshots = 0;
+        let mut unavailable = 0;
+        let mut saw_running = false;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while let Some(rem) = deadline.checked_duration_since(Instant::now()) {
+            match urx.recv_timeout(rem.min(Duration::from_millis(100))) {
+                Ok(Update::Snapshot { .. }) => snapshots += 1,
+                Ok(Update::Unavailable) => unavailable += 1,
+                Ok(Update::Running(ids)) if ids.contains("com.albox.app.first") => {
+                    saw_running = true;
+                    break;
+                }
+                Ok(_) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        // Let tick 2 complete while holding the connection open.
+        std::thread::sleep(Duration::from_millis(200));
+        while let Ok(u) = urx.try_recv() {
+            match u {
+                Update::Snapshot { .. } => snapshots += 1,
+                Update::Unavailable => unavailable += 1,
+                Update::Running(ids) if ids.contains("com.albox.app.first") => saw_running = true,
+                _ => {}
+            }
+        }
+        assert_eq!(snapshots, 1, "expected only initial snapshot");
+        assert_eq!(unavailable, 0, "expected no unavailable updates");
+        assert!(saw_running, "expected com.albox.app.first to be running");
+        let _ = done_tx.send(());
+        server.join().unwrap();
+        drop(tx);
+        worker.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn dispatcher_subscribe_tick_keeps_connection_on_non_gap_errors() {
+        let (dir, sock) = temp_sock("disp-sub-err");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let (done_tx, done_rx) = mpsc::channel();
+        let (ticks_done_tx, ticks_done_rx) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (conn, _) = listener.accept().unwrap();
+            accept_hello(&conn);
+            accept_registry_sub(&conn, "");
+            accept_snapshot_and_sub(&conn, 7, 0);
+
+            // Tick 1: broker target_unavailable
+            let sub1 = recv_req(&conn);
+            assert_eq!(sub1.to.as_deref(), Some(DISPATCHER));
+            assert_eq!(sub1.op, "subscribe");
+            error_msg(
+                &conn,
+                &sub1,
+                albox_ipc::broker::BROKER_ID,
+                "target_unavailable",
+            );
+
+            // Tick 2: dispatcher refused
+            let sub2 = recv_req(&conn);
+            assert_eq!(sub2.to.as_deref(), Some(DISPATCHER));
+            assert_eq!(sub2.op, "subscribe");
+            error_msg(&conn, &sub2, DISPATCHER, "refused");
+
+            // Tick 3: timeout (no reply)
+            let sub3 = recv_req(&conn);
+            assert_eq!(sub3.to.as_deref(), Some(DISPATCHER));
+            assert_eq!(sub3.op, "subscribe");
+
+            // Tick 4: ok
+            let sub4 = recv_req(&conn);
+            assert_eq!(sub4.to.as_deref(), Some(DISPATCHER));
+            assert_eq!(sub4.op, "subscribe");
+            reply_msg(&conn, &sub4, json!({"cursor": {"epoch": 7, "seq": 0}}));
+            let _ = ticks_done_tx.send(());
+
+            loop {
+                let req = recv_req(&conn);
+                if req.op == "subscribe" && req.to.as_deref() == Some(DISPATCHER) {
+                    reply_msg(&conn, &req, json!({"cursor": {"epoch": 7, "seq": 0}}));
+                } else if req.op == "activate" {
+                    reply_msg(&conn, &req, json!({"id": "com.albox.app.first"}));
+                    break;
+                }
+            }
+            let _ = done_rx.recv_timeout(Duration::from_secs(3));
+        });
+        let (utx, urx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(16);
+        let worker = std::thread::spawn(move || {
+            run_with_dispatcher_check(
+                &sock,
+                Duration::from_secs(600),
+                Duration::from_millis(120),
+                Some(test_uid()),
+                rx,
+                move |u| {
+                    let _ = utx.send(u);
+                },
+            );
+        });
+
+        let mut snapshots = 0;
+        let mut unavailable = 0;
+        let mut activate_sent = false;
+        let mut activate_ok = false;
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while let Some(rem) = deadline.checked_duration_since(Instant::now()) {
+            if !activate_sent && ticks_done_rx.try_recv().is_ok() {
+                tx.send(Command {
+                    op: Operation::Activate,
+                    id: "com.albox.app.first".into(),
+                })
+                .unwrap();
+                activate_sent = true;
+            }
+            match urx.recv_timeout(rem.min(Duration::from_millis(100))) {
+                Ok(Update::Snapshot { .. }) => snapshots += 1,
+                Ok(Update::Unavailable) => unavailable += 1,
+                Ok(Update::Result {
+                    op: Operation::Activate,
+                    ok: true,
+                    ..
+                }) => {
+                    activate_ok = true;
+                    break;
+                }
+                Ok(_) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        assert_eq!(snapshots, 1, "expected only initial snapshot");
+        assert_eq!(unavailable, 0, "expected no unavailable updates");
+        assert!(activate_ok, "expected activate to succeed on same connection");
+        let _ = done_tx.send(());
+        server.join().unwrap();
+        drop(tx);
+        worker.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn dispatcher_subscribe_tick_gap_resnapshots_and_tracks_launch_and_exit() {
+        let (dir, sock) = temp_sock("disp-sub-gap");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let (done_tx, done_rx) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (conn, _) = listener.accept().unwrap();
+            accept_hello(&conn);
+            accept_registry_sub(&conn, "");
+            accept_snapshot_and_sub(&conn, 7, 0);
+
+            // Tick 1: gap, then snapshot fails (refused) -> keeps connection at (7, 0)
+            let sub1 = recv_req(&conn);
+            assert_eq!(sub1.to.as_deref(), Some(DISPATCHER));
+            assert_eq!(sub1.op, "subscribe");
+            assert_eq!(sub1.payload, json!({"epoch": 7, "seq": 0}));
+            error_msg(&conn, &sub1, DISPATCHER, "gap");
+
+            let bad_snap = recv_req(&conn);
+            assert_eq!(bad_snap.op, "snapshot");
+            error_msg(&conn, &bad_snap, DISPATCHER, "refused");
+
+            // Tick 2: still at (7, 0), gap again, then snapshot succeeds for epoch 8
+            let sub2 = recv_req(&conn);
+            assert_eq!(sub2.to.as_deref(), Some(DISPATCHER));
+            assert_eq!(sub2.op, "subscribe");
+            assert_eq!(sub2.payload, json!({"epoch": 7, "seq": 0}));
+            error_msg(&conn, &sub2, DISPATCHER, "gap");
+
+            accept_snapshot_and_sub(&conn, 8, 0);
+
+            send_app_event(
+                &conn,
+                8,
+                1,
+                json!({"type": "started", "id": "com.albox.app.first"}),
+            );
+            send_app_event(
+                &conn,
+                8,
+                2,
+                json!({"type": "exited", "id": "com.albox.app.first"}),
+            );
+
+            // Tick 3: live cursor is (8, 2), no extra snapshot
+            let sub3 = recv_req(&conn);
+            assert_eq!(sub3.to.as_deref(), Some(DISPATCHER));
+            assert_eq!(sub3.op, "subscribe");
+            assert_eq!(sub3.payload, json!({"epoch": 8, "seq": 2}));
+            reply_msg(&conn, &sub3, json!({"cursor": {"epoch": 8, "seq": 2}}));
+
+            let _ = done_rx.recv_timeout(Duration::from_secs(3));
+        });
+        let (utx, urx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(16);
+        let worker = std::thread::spawn(move || {
+            run_with_dispatcher_check(
+                &sock,
+                Duration::from_secs(600),
+                Duration::from_millis(120),
+                Some(test_uid()),
+                rx,
+                move |u| {
+                    let _ = utx.send(u);
+                },
+            );
+        });
+
+        let mut snapshots = 0;
+        let mut unavailable = 0;
+        let mut saw_started = false;
+        let mut saw_exited = false;
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while let Some(rem) = deadline.checked_duration_since(Instant::now()) {
+            match urx.recv_timeout(rem.min(Duration::from_millis(100))) {
+                Ok(Update::Snapshot { .. }) => snapshots += 1,
+                Ok(Update::Unavailable) => unavailable += 1,
+                Ok(Update::Running(ids)) => {
+                    if !saw_started && ids.contains("com.albox.app.first") {
+                        saw_started = true;
+                    } else if saw_started && !ids.contains("com.albox.app.first") {
+                        saw_exited = true;
+                        break;
+                    }
+                }
+                Ok(_) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        // Let tick 3 finish while holding connection open.
+        std::thread::sleep(Duration::from_millis(200));
+        while let Ok(u) = urx.try_recv() {
+            match u {
+                Update::Snapshot { .. } => snapshots += 1,
+                Update::Unavailable => unavailable += 1,
+                _ => {}
+            }
+        }
+        assert_eq!(snapshots, 2, "expected initial snapshot + 1 gap snapshot");
+        assert_eq!(unavailable, 0, "expected no unavailable updates");
+        assert!(saw_started, "expected com.albox.app.first started in epoch 8");
+        assert!(saw_exited, "expected com.albox.app.first exited in epoch 8");
+        let _ = done_tx.send(());
+        server.join().unwrap();
+        drop(tx);
+        worker.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
